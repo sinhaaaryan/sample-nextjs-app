@@ -8,7 +8,7 @@ import type {
 import { excerpt } from '@shared/util'
 import { deferred, guard, messageOf, sleep, SupersededError, TimeoutError, type Deferred } from './async'
 import { findAsk } from './closing'
-import { describeAnswer, describeEnding, describeRequest, describeStall, type Wording } from './describe'
+import { describeAnswer, describeEnding, describeRequest, describeStall, describeWait, type Wording } from './describe'
 import { recentCommits, survey } from './git'
 import { CARRY_ON, DECISION_PREFIX, withBrief, writeBrief } from './handoff'
 import { classifyEnding, isStalled, loopKey, openTodos, SETTLED_BY_ORDERS, supersededBy, type LoopBook, type Resolution } from './loops'
@@ -79,6 +79,9 @@ interface FinishedTurn {
   error?: string
 }
 
+/** A standing request this soon after a turn belongs to it and replaces its report. */
+const JUST_AFTER = 5_000
+
 /** An order on its way into the engine. */
 interface Sending {
   order: QueuedOrder
@@ -126,6 +129,14 @@ export class UnitActor {
 
   /** Answers on their way: request id -> what was answered. */
   private answering = new Map<string, string>()
+  /** Requests whose answer the engine has turned down once. */
+  private refused = new Set<string>()
+  /** The last turn that opened a report or reply loop. */
+  private reported: { turn: FinishedTurn; kind: 'report' | 'reply'; at: number } | undefined
+  /** A turn whose report gave way to a standing request, in case that request goes away unanswered. */
+  private unreported: FinishedTurn | undefined
+  /** Runs once a settled standing request has had time to start a turn. */
+  private lull: NodeJS.Timeout | undefined
   private resolved = new Set<string>()
   private brief: StoredUnit['brief']
   private acceptedTodos: string | undefined
@@ -152,9 +163,18 @@ export class UnitActor {
     return this.unit.id
   }
 
-  /** Something is going on, or about to. */
+  /** Something is going on, or about to. A standing request does not count: the engine is free to work. */
   get busy(): boolean {
-    return this.turn !== undefined || this.undecided !== undefined || this.outbox.length > 0 || this.swapping || this.unit.requests.length > 0
+    return this.turn !== undefined || this.undecided !== undefined || this.outbox.length > 0 || this.swapping || this.heldUp
+  }
+
+  /** The engine cannot go on without an answer. */
+  private get heldUp(): boolean {
+    return this.unit.requests.some((request) => !request.standing)
+  }
+
+  private get standing(): boolean {
+    return this.unit.requests.some((request) => request.standing)
   }
 
   get tenure(): EngineTenure {
@@ -162,7 +182,7 @@ export class UnitActor {
   }
 
   get canTakeWork(): boolean {
-    return !this.busy && !this.failed && !this.disposed
+    return !this.busy && !this.failed && !this.disposed && this.unit.requests.length === 0
   }
 
   stored(): StoredUnit {
@@ -171,7 +191,7 @@ export class UnitActor {
       undelivered: [...this.outbox.map((order) => order.id), ...this.undelivered],
       brief: this.brief,
       acceptedTodos: this.acceptedTodos,
-      busy: this.busy,
+      busy: this.busy || (this.lull !== undefined && (this.unreported !== undefined || this.unit.queue.length > 0)),
     }
   }
 
@@ -204,18 +224,21 @@ export class UnitActor {
   /**
    * whenBusy 'steer' while the unit waits for an answer: the order is kept back and goes into the running
    * turn as soon as the last request is dealt with. It never counts as an answer, so that no order can
-   * approve something by accident.
+   * approve something by accident. A standing request holds nothing back: the order goes ahead, and it is up
+   * to the engine to say whether that settles the request. Only what the user is not looking at right now,
+   * the queue and the backlog, waits for it, since going ahead usually discards the question.
    */
   order(text: string, images: ImageInput[] | undefined, via: OrderSource, whenBusy: 'steer' | 'queue'): void {
     if (text.trim() === '' && !images?.length) {
       // An empty order means "go on" to a unit whose queue was held back by an error or a restart.
       if (this.busy || this.unit.queue.length === 0) throw new Error('There is nothing in that order.')
+      if (this.standing) throw new Error(`${this.unit.name} is still waiting for ${describeWait(this.unit.requests[0]!)}.`)
       this.releaseQueue()
       return
     }
     const order: QueuedOrder = { id: randomUUID(), text, ...(images?.length ? { images } : {}), createdAt: this.host.now() }
     this.host.orderGiven()
-    if (this.busy && whenBusy === 'queue') {
+    if ((this.busy && whenBusy === 'queue') || (this.standing && via === 'backlog')) {
       this.unit.queue.push(order)
       this.update(true)
       return
@@ -244,6 +267,7 @@ export class UnitActor {
     this.undelivered.clear()
 
     this.closeLoops(SETTLED_BY_ORDERS, { how: 'ordered', by: 'you' })
+    this.unreported = undefined
     this.failed = false
     delete unit.error
     delete unit.suggestion
@@ -262,7 +286,7 @@ export class UnitActor {
 
   /** Whether the engine may be given an order right now. */
   private get open(): boolean {
-    return !this.disposed && !this.swapping && !this.turn?.stopping && this.unit.requests.length === 0
+    return !this.disposed && !this.swapping && !this.turn?.stopping && !this.heldUp
   }
 
   private async pump(): Promise<void> {
@@ -284,7 +308,7 @@ export class UnitActor {
     try {
       session = await this.ensureSession()
     } catch (error) {
-      if (!(error instanceof SupersededError)) this.breakDown(messageOf(error), 'start')
+      if (!(error instanceof SupersededError)) this.breakDown(messageOf(error), { start: true })
       return
     }
     // Things may have changed while the session was opening.
@@ -332,8 +356,9 @@ export class UnitActor {
       this.update(true)
       return
     }
+    const waits = this.waits()
     await this.dropSession()
-    this.breakDown(messageOf(failure))
+    this.breakDown(messageOf(failure), { waits })
   }
 
   private delivered(order: QueuedOrder): void {
@@ -383,6 +408,7 @@ export class UnitActor {
     this.sessionStart = this.transcript.length
     this.aliases.clear()
     this.resolved.clear()
+    this.refused.clear()
 
     const config = { ...unit.config }
 
@@ -434,6 +460,12 @@ export class UnitActor {
     this.opening = undefined
     this.sending = undefined
     this.gone.resolve()
+    clearTimeout(this.lull)
+    this.lull = undefined
+    this.unreported = undefined
+    this.reported = undefined
+    // Nobody is left to take an answer. Callers tell the user where that is news.
+    if (!this.disposed) this.dropRequests('The session was closed')
     opening?.abort.reject(new SupersededError('Superseded'))
     if (!session) return
     try {
@@ -568,6 +600,7 @@ export class UnitActor {
   private beginTurn(): void {
     this.undecided = undefined
     this.strayFrom = undefined
+    this.unreported = undefined
     this.turn = {
       startedAt: this.host.now(),
       from: this.transcript.length,
@@ -614,10 +647,10 @@ export class UnitActor {
       })
     }
     const byUser = turn?.stopping ?? false
-    // A turn that is over has nothing left to ask, except on behalf of helpers that work on.
+    // A turn that is over has nothing left to ask, except for what stands and what helpers that work on want.
     const helpers = new Set(this.unit.escorts.filter((escort) => escort.status === 'working').map((escort) => escort.id))
     for (const request of [...this.unit.requests]) {
-      if (!request.escortId || !helpers.has(request.escortId)) this.finishRequest(request.id, { how: 'resolved', by: byUser ? 'you' : 'agent' })
+      if (!request.standing && (!request.escortId || !helpers.has(request.escortId))) this.finishRequest(request.id, { how: 'resolved', by: byUser ? 'you' : 'agent' })
     }
     this.unit.activity = ''
     turn?.over.resolve()
@@ -645,7 +678,8 @@ export class UnitActor {
         void this.pump()
         return
       }
-      if (this.unit.queue.length > 0) return this.releaseQueue()
+      // Orders the engine turned down were not meant to wait; the rest of the queue lets questions go first.
+      if (this.undelivered.size > 0 || (this.unit.queue.length > 0 && !this.standing)) return this.releaseQueue()
     }
     this.openEnding(turn)
     this.update(true)
@@ -659,7 +693,33 @@ export class UnitActor {
     if (!kind) return
     const wording = describeEnding(kind, this.unit, { error: turn.error, ask, closing: text, held: this.unit.queue.length })
     this.closeLoops(supersededBy(kind), { how: 'resolved', by: 'agent', note: 'A newer turn has ended since' })
+    if (kind === 'report' || kind === 'reply') {
+      if (this.standing && !this.swapping) {
+        // The request is what the turn led up to, and one thing to look at is enough.
+        this.unreported = turn
+        return
+      }
+      this.reported = { turn, kind, at: this.host.now() }
+    }
     this.openLoop(kind, wording)
+  }
+
+  /**
+   * After a standing request is gone. Answering usually starts a turn, which may take a moment to show; only
+   * when nothing comes does the unit go on with its queue, or with the report the request had replaced.
+   */
+  private awaitLull(): void {
+    clearTimeout(this.lull)
+    this.lull = setTimeout(() => {
+      this.lull = undefined
+      if (this.disposed || this.busy || this.failed || this.unit.requests.length > 0 || this.answering.size > 0) return
+      const { unreported } = this
+      this.unreported = undefined
+      const broken = this.host.loops.byKey(loopKey.unit('error', this.id)) !== undefined
+      if (this.unit.queue.length > 0 && !broken) this.releaseQueue()
+      else if (unreported) this.openEnding(unreported)
+      this.update(true)
+    }, this.host.timeouts.grace)
   }
 
   private openLoop(kind: 'error' | 'unfinished' | 'reply' | 'report' | 'stalled', wording: Wording): void {
@@ -673,7 +733,7 @@ export class UnitActor {
   }
 
   /** The engine is of no use right now: keep what it has not taken and tell the user. */
-  private breakDown(error: string, when?: 'start'): void {
+  private breakDown(error: string, context: { start?: boolean; waits?: string } = {}): void {
     const { unit, host } = this
     const turn = this.turn
     this.turn = undefined
@@ -687,7 +747,8 @@ export class UnitActor {
     this.notice('error', error)
     if (turn) this.record({ op: 'upsert', item: { id: randomUUID(), at: host.now(), type: 'turn-end', outcome: 'error', durationMs: host.now() - turn.startedAt } })
     const wording = describeEnding('error', unit, { error, held: unit.queue.length })
-    if (when === 'start') wording.title = `${unit.name} could not start ${host.engineName(unit.engine)}: ${excerpt(error, 100)}`
+    if (context.waits) wording.detail = `It was waiting for ${context.waits}, which can no longer be answered there; tell it with your next order. ${wording.detail}`.trim()
+    if (context.start) wording.title = `${unit.name} could not start ${host.engineName(unit.engine)}: ${excerpt(error, 100)}`
     this.openLoop('error', wording)
     this.update(true)
   }
@@ -702,16 +763,19 @@ export class UnitActor {
     const cutOff = this.turn !== undefined || this.undecided !== undefined || unit.requests.length > 0 || unit.escorts.some((e) => e.status === 'working')
     const byUser = this.turn?.stopping ?? false
     const doing = unit.activity
-    for (const request of [...unit.requests]) this.finishRequest(request.id, { how: 'resolved', by: 'agent', note: 'The engine quit' })
+    const waits = this.waits()
+    const lost = this.waits(true)
+    this.dropRequests('The engine quit')
     void this.dropSession()
     this.stopEscorts()
     for (const op of this.transcript.settle(true)) this.record(op)
 
     if (byUser) {
       this.turnEnded('interrupted')
+      this.reportLostQuestion(lost)
     } else if (cutOff || error) {
       const name = host.engineName(unit.engine)
-      this.breakDown(error ?? `${name} quit unexpectedly${doing ? ` while: ${doing}` : ''}.`)
+      this.breakDown(error ?? `${name} quit unexpectedly${doing ? ` while: ${doing}` : ''}.`, { waits })
       if (cutOff) host.turnOver(this)
     } else if (this.outbox.length > 0) {
       // Quit between two orders. The next one wakes it again.
@@ -757,15 +821,56 @@ export class UnitActor {
       key: loopKey.request(unit.id, request.id), kind: request.kind, cityId: unit.cityId, unitId: unit.id, requestId: request.id,
       ...describeRequest(unit, request),
     })
+    const { reported } = this
+    if (request.standing && reported && !this.busy && host.now() - reported.at <= JUST_AFTER) {
+      this.reported = undefined
+      this.unreported = reported.turn
+      this.closeLoops([reported.kind], { how: 'resolved', by: 'agent', note: 'A request took its place' })
+    }
     this.update(true)
+  }
+
+  /** What the user is being waited for, as in "waiting for ...". */
+  private waits(standingOnly = false): string {
+    return this.unit.requests.filter((request) => request.standing || !standingOnly).map(describeWait).join('; ')
+  }
+
+  /** The user stopped the turn, but the question that stood beside it was not theirs to lose. */
+  private reportLostQuestion(lost: string): void {
+    if (!lost || this.swapping) return
+    this.openLoop('error', {
+      title: `${this.unit.name} had to be stopped by force while waiting for ${excerpt(lost, 120)}`,
+      detail: 'That can no longer be answered there; tell it with your next order.',
+    })
+  }
+
+  /** For requests that nobody can answer any more. */
+  private dropRequests(note: string): void {
+    const { unit, host } = this
+    if (unit.requests.length === 0) return
+    for (const request of unit.requests) host.loops.closeKey(loopKey.request(unit.id, request.id), { how: 'resolved', by: 'agent', note })
+    unit.requests = []
+    host.changed(true)
+  }
+
+  /** The user wants to hear no more of a request that does not hold the engine up. */
+  dismiss(requestId: string, note?: string): void {
+    const request = this.unit.requests.find((other) => other.id === requestId)
+    if (!request?.standing) throw new Error('This needs an answer; the agent is waiting for it.')
+    this.resolved.add(requestId)
+    this.finishRequest(requestId, { how: 'dismissed', by: 'you', ...(note ? { note } : {}) })
   }
 
   private finishRequest(requestId: string, resolution: Resolution): void {
     const { unit, host } = this
-    const before = unit.requests.length
-    unit.requests = unit.requests.filter((request) => request.id !== requestId)
+    const request = unit.requests.find((other) => other.id === requestId)
     host.loops.closeKey(loopKey.request(unit.id, requestId), resolution)
-    if (unit.requests.length === before) return
+    if (!request) return
+    unit.requests = unit.requests.filter((other) => other !== request)
+    if (request.standing) {
+      if (resolution.by === 'you') this.unreported = undefined
+      if (!this.swapping) this.awaitLull()
+    }
     this.update(true)
     // Orders may have been waiting for this.
     if (this.outbox.length > 0) void this.pump()
@@ -781,20 +886,47 @@ export class UnitActor {
       if (options.length > 0 && !options.some((option) => option.id === response.optionId)) throw new Error('Choose one of the options.')
     }
     const { note, remark } = describeAnswer(request, response)
+    const { gone, epoch } = this
+    const engine = host.engineName(unit.engine)
     this.answering.set(requestId, note)
     try {
-      await guard(() => session.respond(requestId, response), host.timeouts.respond, `${host.engineName(unit.engine)} did not take the answer.`)
+      const quit = gone.promise.then(() => Promise.reject(new Error(`${engine} quit before the answer arrived.`)))
+      await guard(() => Promise.race([session.respond(requestId, response), quit]), host.timeouts.respond, `${engine} did not take the answer.`)
     } catch (error) {
+      if (epoch !== this.epoch) throw error
       // If the engine moved on by itself there is nothing left to answer.
-      if (unit.requests.some((other) => other.id === requestId)) throw error
-      return
+      if (!unit.requests.some((other) => other.id === requestId)) return
+      if (request.standing && (error instanceof TimeoutError || this.refused.has(requestId))) await this.giveUpOn(request, messageOf(error))
+      else this.refused.add(requestId)
+      throw error
     } finally {
       this.answering.delete(requestId)
+      // If the request was reported as resolved along the way, the wait for a turn starts only now.
+      if (request.standing && epoch === this.epoch && !this.disposed && !unit.requests.some((other) => other.id === requestId)) this.awaitLull()
     }
     if (this.disposed) return
     this.signOfLife()
     if (remark) this.notice('info', remark, `${DECISION_PREFIX}${randomUUID()}`)
     this.finishRequest(requestId, { how: 'answered', by: 'you', note })
+  }
+
+  /**
+   * A blocking request ends with its turn, which the user can always interrupt. A standing one has no such way
+   * out, so when the engine keeps failing to take the answer, the request makes way for an error.
+   */
+  private async giveUpOn(request: PendingRequest, error: string): Promise<void> {
+    if (this.turn) {
+      this.dismiss(request.id)
+      this.openLoop('error', {
+        title: `${this.unit.name} did not get your answer: ${excerpt(error, 100)}`,
+        detail: `It was waiting for ${describeWait(request)}. Tell it with your next order.`,
+      })
+      return
+    }
+    const waits = this.waits()
+    // It does not react, so it is not kept. The next order resumes the conversation in a new process.
+    await this.dropSession()
+    this.breakDown(error, { waits })
   }
 
   /* -------------------------------------------------------- controls */
@@ -821,18 +953,21 @@ export class UnitActor {
     this.closeLoops(['stalled'], { how: 'resolved', by: 'you' })
     this.update()
     const stopped = (): boolean => this.turn !== turn
+    let lost = ''
     try {
       if (session) await guard(() => Promise.race([session.interrupt(), turn.over.promise]), host.timeouts.interrupt, 'timed out')
       if (!stopped()) await Promise.race([turn.over.promise, sleep(host.timeouts.grace)])
     } catch (error) {
       if (stopped()) return
       host.log(`${this.unit.name}: interrupting: ${messageOf(error)}`)
+      lost = this.waits(true)
       // It resumes from disk with the next order.
       await this.dropSession()
       this.stopEscorts()
       for (const op of this.transcript.settle(true)) this.record(op)
     }
     if (!stopped()) this.turnEnded('interrupted')
+    this.reportLostQuestion(lost)
   }
 
   async configure(patch: Partial<UnitConfig>): Promise<void> {
@@ -867,6 +1002,8 @@ export class UnitActor {
     if (at === undefined) return
     this.record({ op: 'reset', items: this.transcript.all().slice(0, at) })
     this.sessionStart = Math.min(this.sessionStart, at)
+    this.unreported = undefined
+    this.reported = undefined
     if (this.turn) this.turn.from = Math.min(this.turn.from, at)
     // Whatever the removed turns left open went with them.
     this.closeLoops(SETTLED_BY_ORDERS, { how: 'resolved', by: 'you', note: 'Rewound' })
@@ -899,6 +1036,7 @@ export class UnitActor {
   async terminalCommand() {
     const { unit, host } = this
     if (this.busy) throw new Error(`${unit.name} is busy. Interrupt it or wait until it is done, then open the terminal.`)
+    if (this.standing) throw new Error(`${unit.name} is waiting for ${describeWait(unit.requests[0]!)}. Deal with that first, then open the terminal.`)
     await this.dropSession()
     this.update()
     const adapter = host.adapter(unit.engine)
@@ -921,7 +1059,7 @@ export class UnitActor {
     if (this.swapping) throw new Error(`${unit.name} is already changing engines.`)
     const to = host.adapter(target)
     const from = { name: host.engineName(unit.engine) }
-    const wasBusy = this.busy
+    const wasBusy = this.busy || unit.requests.length > 0
     const inFlight = this.turn || unit.requests.length > 0 ? this.describeWork() : undefined
     const queued = new Set(this.outbox.map((order) => order.id))
     this.swapping = true
@@ -1016,9 +1154,10 @@ export class UnitActor {
   /* ----------------------------------------------------------- state */
 
   private get status(): Unit['status'] {
-    if (this.unit.requests.length > 0) return 'waiting'
+    if (this.heldUp) return 'waiting'
     if (this.swapping || (this.opening && !this.session)) return 'starting'
     if (this.turn || this.undecided || this.outbox.length > 0) return 'working'
+    if (this.standing) return 'waiting'
     if (this.failed) return 'failed'
     return this.session ? 'idle' : 'dormant'
   }

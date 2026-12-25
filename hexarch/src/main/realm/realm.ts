@@ -641,7 +641,10 @@ export class Realm {
   }
 
   private closeByHand(loop: Loop, note?: string): CommandData {
-    if (loop.weight === 'blocking') throw new Error('This needs an answer; the agent is waiting for it.')
+    if (loop.weight === 'blocking') {
+      this.actor(loop.unitId ?? '').dismiss(loop.requestId ?? '', note)
+      return {}
+    }
     if (loop.kind === 'changes') {
       const fingerprint = this.fingerprints.get(loop.key)
       if (fingerprint) this.acceptedChanges[loop.key] = fingerprint

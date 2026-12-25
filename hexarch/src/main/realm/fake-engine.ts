@@ -119,6 +119,19 @@ export class FakeSession implements EngineSession {
     return id
   }
 
+  /** An offer that stays open when the turn is over. */
+  offer(plan = 'Rewrite the parser', id = `offer-${randomUUID()}`): string {
+    const request: PendingRequest = {
+      id, createdAt: Date.now(), kind: 'plan', title: 'Plan', plan, standing: true,
+      options: [
+        { id: 'go', label: 'Implement', role: 'allow' },
+        { id: 'stay', label: 'Keep planning', role: 'deny' },
+      ],
+    }
+    this.emit({ type: 'request', request })
+    return id
+  }
+
   async send(input: OrderInput): Promise<void> {
     this.sent.push(input)
     await this.engine.onSend(this, input)
