@@ -16,6 +16,7 @@ describe('excerpt', () => {
 describe('reveal', () => {
   it('spells out what would not be seen', () => {
     expect(reveal('rm -rf ~/work \u202e# tset mpn')).toBe('rm -rf ~/work \\u{202e}# tset mpn')
+    expect(reveal('ls\u3164\u2800')).toBe('ls\\u{3164}\\u{2800}')
     expect(reveal('a\u200bb\u001b[2K\u{e0041}')).toBe('a\\u{200b}b\\u{1b}[2K\\u{e0041}')
   })
   it('leaves ordinary text, tabs and line breaks alone', () => expect(reveal('grüße 日本 🎉\n\tnext\r\nlast')).toBe('grüße 日本 🎉\n\tnext\nlast'))

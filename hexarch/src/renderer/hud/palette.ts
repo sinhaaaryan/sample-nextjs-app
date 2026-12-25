@@ -3,11 +3,12 @@ import type { RealmCommand } from '@shared/commands'
 import type { EngineFeatures, RealmSnapshot, Unit } from '@shared/types'
 import { excerpt } from '@shared/util'
 import {
-  answerLoop, ask, closePanel, dispatch, endTurn, focusLoop, nextLoop, openConversation, openDiff, openPanel, pressTurnButton, selectCity, selectUnit, services, useRealm,
+  answerLoop, ask, closePanel, dispatch, endTurn, focusLoop, nextLoop, openConversation, openDiff, openPanel, pressTurnButton, releaseQueue, selectCity, selectUnit, services, useRealm,
 } from '../store'
 import { CARRY_ON } from './lib/answers'
 import { STANCE_LABEL, STANCES } from './lib/format'
 import { loopHeadline, openLoops, standingRequest } from './lib/loops'
+import { holdOf } from './lib/queue'
 import type { IconName } from './ui/Icon'
 import { askAction, askDisband, askRename, askSwap } from './unitActions'
 
@@ -93,7 +94,9 @@ function unitEntries(unit: Unit, snapshot: RealmSnapshot, features?: EngineFeatu
   ]
   if (running) out.unshift({ id: 'u.stop', label: `Interrupt ${n}`, icon: 'stop', covers: ['unit.interrupt'], run: () => send({ type: 'unit.interrupt', unitId: unit.id }) })
   else out.push({ id: 'u.go', label: `Tell ${n} to carry on`, icon: 'send', covers: ['unit.order'], run: () => send({ type: 'unit.order', unitId: unit.id, text: CARRY_ON, via: 'text' }) })
-  for (const e of snapshot.engines) {
+  if (holdOf(unit, snapshot.loops)?.free) out.push({ id: 'u.release', label: `${n}: send the queued orders`, hint: excerpt(unit.queue[0]!.text, 50), icon: 'send', covers: ['unit.order'], run: () => void releaseQueue(unit) })
+  // Its engine is out of reach while its own terminal has the session.
+  for (const e of unit.inTerminal ? [] : snapshot.engines) {
     if (e.id !== unit.engine && e.installed && (snapshot.demo || e.id !== 'sim')) out.push({ id: `u.swap.${e.id}`, label: `Hand ${n} to ${e.name}`, hint: 'swap engine', icon: 'swap', covers: ['unit.swap'], run: () => askSwap(unit, e.id) })
   }
   for (const m of features?.models ?? []) {
@@ -108,7 +111,7 @@ function unitEntries(unit: Unit, snapshot: RealmSnapshot, features?: EngineFeatu
     if (stance === unit.config.stance || option?.available === false) continue
     out.push({ id: `u.stance.${stance}`, label: `${n}: ${STANCE_LABEL[stance].toLowerCase()}`, hint: 'stance', icon: 'permission', covers: ['unit.configure'], run: () => send({ type: 'unit.configure', unitId: unit.id, patch: { stance } }) })
   }
-  for (const a of features?.actions ?? []) out.push({ id: `u.act.${a.id}`, label: `${n}: ${a.label}`, hint: a.description, icon: a.icon, covers: ['unit.act'], run: () => askAction(unit, a) })
+  for (const a of (!unit.inTerminal && features?.actions) || []) out.push({ id: `u.act.${a.id}`, label: `${n}: ${a.label}`, hint: a.description, icon: a.icon, covers: ['unit.act'], run: () => askAction(unit, a) })
   for (const q of unit.queue) out.push({ id: `u.unqueue.${q.id}`, label: `${n}: drop queued order`, hint: excerpt(q.text, 50), icon: 'close', covers: ['unit.unqueue'], run: () => send({ type: 'unit.unqueue', unitId: unit.id, orderId: q.id }) })
   out.push(
     { id: 'u.rename', label: `Rename ${n}`, icon: 'rename', covers: ['unit.rename'], run: () => askRename(unit) },

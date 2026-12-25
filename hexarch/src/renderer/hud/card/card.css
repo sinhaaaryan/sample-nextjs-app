@@ -21,17 +21,26 @@
 .card-objective .dim::after { content: ':'; }
 .ask-title { font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .reason { color: var(--ivory-dim); overflow-wrap: anywhere; }
+.cwd { overflow-wrap: anywhere; }
+/* Nothing to approve may be cut off or lie beyond an edge. */
+.loop-card .diff-path { overflow: visible; white-space: normal; overflow-wrap: anywhere; direction: ltr; }
+.loop-card .diff-lines { min-width: 0; }
+.loop-card .diff-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .gone-note { padding: 7px 11px; border-left: 2px solid var(--look); background: rgb(143 184 214 / 0.1); font-size: var(--text-sm); }
 
 .raw { margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--ink-950); border: var(--hairline-soft); border-radius: var(--radius); font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.raw-full { max-height: none; }
 .raw-error { border-left: 2px solid var(--fail); }
 .input-table { border-collapse: collapse; font-size: var(--text-sm); width: 100%; }
 .input-table caption { text-align: left; color: var(--ivory-dim); padding-bottom: 4px; }
-.input-table th { font-weight: 500; text-align: left; vertical-align: top; color: var(--ivory-dim); padding: 4px 14px 4px 0; white-space: nowrap; }
+.input-table th { width: 1%; font-weight: 500; text-align: left; vertical-align: top; color: var(--ivory-dim); padding: 4px 14px 4px 0; white-space: nowrap; }
 .input-table td { padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .input-table tr + tr { border-top: var(--hairline-soft); }
 
 .card-foot { flex: none; display: grid; gap: 8px; padding: 10px 18px 13px; border-top: var(--hairline-soft); background: rgb(7 13 19 / 0.32); }
+.warnings { display: grid; gap: 4px; padding: 7px 11px; border-left: 2px solid var(--needs); background: rgb(242 169 59 / 0.1); font-size: var(--text-sm); font-weight: 500; }
+.warnings li { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.warnings svg { flex: none; margin-top: 2px; color: var(--needs); }
 .answers { display: grid; gap: 4px; }
 .answer {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 33px; padding: 4px 11px 4px 7px; text-align: left; cursor: pointer;

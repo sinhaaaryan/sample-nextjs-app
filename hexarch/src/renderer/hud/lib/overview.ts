@@ -11,7 +11,7 @@ export interface UnitRow {
 }
 
 const WEIGHT = { blocking: 0, attention: 1, housekeeping: 2 } as const
-const STATUS = { waiting: 0, failed: 1, working: 2, starting: 3, idle: 4, dormant: 5 } as const
+const STATUS = { waiting: 0, failed: 1, working: 2, starting: 3, terminal: 4, idle: 5, dormant: 6 } as const
 
 export function unitRows(snapshot: RealmSnapshot): UnitRow[] {
   const cities = new Map(snapshot.cities.map((c) => [c.id, c.name]))
@@ -38,8 +38,7 @@ export function arrange(rows: readonly UnitRow[], options: { sort: SortKey; reve
   const shown = rows.filter(({ unit, city, loop }) => {
     if (options.status === 'needs' && !loop) return false
     if (options.status === 'working' && unit.status !== 'working' && unit.status !== 'starting') return false
-    if (options.status === 'idle' && statusOf(unit) === 'waiting') return false
-    if (options.status === 'idle' && unit.status !== 'idle' && unit.status !== 'dormant') return false
+    if (options.status === 'idle' && !['idle', 'dormant'].includes(statusOf(unit))) return false
     const all = `${unit.name} ${city} ${unit.engine} ${unit.objective} ${unit.activity} ${unit.worktree?.branch ?? ''}`.toLowerCase()
     return words.every((w) => all.includes(w))
   })

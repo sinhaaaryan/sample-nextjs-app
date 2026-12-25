@@ -1,12 +1,14 @@
-import type { City, Loop, PendingRequest, Question, RequestResponse, Unit } from '@shared/types'
+import type { Loop, PendingRequest, Question, RequestResponse, Unit } from '@shared/types'
+import { reveal } from '@shared/util'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { dispatch, ensureTranscript, toast, useRealm } from '../../store'
 import { formAnswers, formFields, isAnswered, missingField, pickOption, toAnswers, typeAnswer, type QuestionDraft } from '../lib/answers'
-import { age, duration, shortPath, tokens } from '../lib/format'
+import { age, duration, plural, tokens } from '../lib/format'
 import { lastTool, lastWords } from '../lib/transcript'
+import { AgentCode, AgentText } from '../ui/AgentText'
 import { Cost } from '../ui/Cost'
 import { DiffList, DiffStat } from '../ui/DiffView'
-import { useQuery } from '../ui/hooks'
+import { usePressGuard, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { Markdown } from '../ui/Markdown'
 import type { CardKeys } from './keys'
@@ -23,7 +25,7 @@ export function CommandLine({ text, prompt = '$' }: { text: string; prompt?: str
   return (
     <div className="command-line">
       <span className="faint" aria-hidden="true">{prompt}</span>
-      <code>{text}</code>
+      <AgentCode text={text} />
       <button type="button" className="icon-btn" style={{ width: 20, height: 20 }} onClick={() => copy(text)} aria-label="Copy" title="Copy"><Icon name="copy" size={14} /></button>
     </div>
   )
@@ -36,11 +38,11 @@ export function PermissionBody({ request, unit }: { request: RequestOf<'permissi
   const showInput = !tool.command && !tool.diffs?.length && tool.input !== undefined
   return (
     <>
-      <p className="ask-title">{request.title}</p>
-      {escort && <p className="dim">Asked by its subagent {escort.name}: {escort.task}</p>}
+      <p className="ask-title"><AgentText text={request.title} /></p>
+      {escort && <p className="dim">Asked by its subagent <AgentText text={`${escort.name}: ${escort.task}`} /></p>}
       {tool.command && <CommandLine text={tool.command} />}
-      {elsewhere && <p className="row dim"><Icon name="folder" size={14} /> <span className="mono ellipsis" title={elsewhere}>{shortPath(elsewhere, 60)}</span></p>}
-      {request.reason && <p className="reason selectable">{request.reason}</p>}
+      {elsewhere && <p className="row dim"><Icon name="folder" size={14} /> <span className="mono cwd"><AgentText text={elsewhere} /></span></p>}
+      {request.reason && <p className="reason selectable"><AgentText text={request.reason} /></p>}
       {tool.diffs && tool.diffs.length > 0 && <DiffList diffs={tool.diffs} open={tool.diffs.length <= 4} />}
       {showInput && <InputTable name={tool.name} input={tool.input} />}
     </>
@@ -50,19 +52,19 @@ export function PermissionBody({ request, unit }: { request: RequestOf<'permissi
 /** The raw arguments of a tool this app has no special view for. */
 export function InputTable({ name, input }: { name: string; input: unknown }) {
   const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2))
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return <pre className="raw selectable">{show(input)}</pre>
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return <div className="raw raw-full"><AgentCode text={show(input) ?? ''} /></div>
   return (
     <table className="input-table selectable">
-      <caption className="mono">{name}</caption>
+      <caption className="mono"><AgentText text={name} /></caption>
       <tbody>
-        {Object.entries(input).map(([key, value]) => <tr key={key}><th scope="row">{key}</th><td className="mono">{show(value)}</td></tr>)}
+        {Object.entries(input).map(([key, value]) => <tr key={key}><th scope="row"><AgentText text={key} /></th><td className="mono"><AgentCode text={show(value) ?? ''} /></td></tr>)}
       </tbody>
     </table>
   )
 }
 
 export function PlanBody({ request }: { request: RequestOf<'plan'> }) {
-  return <Markdown text={request.plan} />
+  return <Markdown text={reveal(request.plan)} />
 }
 
 interface QuestionProps {
@@ -79,6 +81,7 @@ export function QuestionBody({ request, keys, onDone }: QuestionProps) {
   const [shown, setShown] = useState<string>()
   const own = useRef<HTMLInputElement>(null)
   const question = questions[step]
+  const { armed, guard } = usePressGuard(step)
 
   const advance = (next: QuestionDraft) => {
     const after = questions.findIndex((q, i) => i > step && !isAnswered(next, q))
@@ -90,7 +93,7 @@ export function QuestionBody({ request, keys, onDone }: QuestionProps) {
 
   const pick = (q: Question, index: number) => {
     const option = q.options[index]
-    if (!option) return
+    if (!option || !armed()) return
     const next = pickOption(draft, q, option.label)
     setDraft(next)
     setShown(option.label)
@@ -105,30 +108,30 @@ export function QuestionBody({ request, keys, onDone }: QuestionProps) {
       reply: question.allowText ? () => own.current?.focus() : undefined,
       enter: () => {
         if (!canContinue) return false
-        advance(draft)
+        if (armed()) advance(draft)
         return true
       },
     }
     return () => { keys.current = {} }
   })
 
-  if (!question) return <p>{request.title}</p>
+  if (!question) return <p><AgentText text={request.title} /></p>
   const answer = draft[question.id]
   const previewed = question.options.find((o) => o.preview && o.label === shown) ?? question.options.find((o) => o.preview)
   const last = questions.every((q, i) => i === step || isAnswered(draft, q))
 
   return (
-    <div className="question">
+    <div className="question" {...guard}>
       {questions.length > 1 && (
         <div className="question-tabs">
           {questions.map((q, i) => (
             <button key={q.id} type="button" className="question-tab" aria-current={i === step} onClick={() => setStep(i)}>
-              {isAnswered(draft, q) ? <Icon name="check" size={13} /> : <span className="num">{i + 1}.</span>} {q.header ?? `Question ${i + 1}`}
+              {isAnswered(draft, q) ? <Icon name="check" size={13} /> : <span className="num">{i + 1}.</span>} {q.header ? <AgentText text={q.header} /> : `Question ${i + 1}`}
             </button>
           ))}
         </div>
       )}
-      <p className="ask-title">{question.text}</p>
+      <p className="ask-title"><AgentText text={question.text} /></p>
       {question.multiSelect && <p className="dim">Pick as many as you like, then press Enter.</p>}
       <ol className="answers">
         {question.options.map((o, i) => {
@@ -141,8 +144,8 @@ export function QuestionBody({ request, keys, onDone }: QuestionProps) {
               >
                 <span className="kbd">{i + 1}</span>
                 <span className="grow">
-                  <span className="answer-label">{o.label}</span>
-                  {o.description && <span className="answer-description">{o.description}</span>}
+                  <span className="answer-label"><AgentText text={o.label} /></span>
+                  {o.description && <span className="answer-description"><AgentText text={o.description} /></span>}
                 </span>
                 {chosen && <Icon name="check" size={16} />}
               </button>
@@ -150,7 +153,7 @@ export function QuestionBody({ request, keys, onDone }: QuestionProps) {
           )
         })}
       </ol>
-      {previewed && <figure><figcaption className="help">{previewed.label}</figcaption><pre className="raw selectable">{previewed.preview}</pre></figure>}
+      {previewed && <figure><figcaption className="help"><AgentText text={previewed.label} /></figcaption><div className="raw raw-full"><AgentCode text={previewed.preview ?? ''} /></div></figure>}
       {(question.allowText || question.multiSelect) && (
         <form className="reply" onSubmit={(e) => { e.preventDefault(); if (canContinue) advance(draft) }}>
           {question.allowText && (
@@ -177,6 +180,7 @@ export function FormBody({ request, keys, onDone }: FormProps) {
   const fields = formFields(request.schema)
   const [values, setValues] = useState<Record<string, string | boolean>>({})
   const form = useRef<HTMLFormElement>(null)
+  const { guard } = usePressGuard()
   const missing = missingField(fields, values)
   const accept = () => { if (!missing) onDone(fields.length ? { optionId: 'accept', answers: formAnswers(fields, values) } : { optionId: 'accept' }) }
   const decline = () => onDone({ optionId: 'decline' })
@@ -188,12 +192,12 @@ export function FormBody({ request, keys, onDone }: FormProps) {
   useEffect(() => form.current?.querySelector<HTMLElement>('input, select')?.focus(), [])
 
   return (
-    <form className="request-form" ref={form} onSubmit={(e: FormEvent) => { e.preventDefault(); accept() }}>
-      <p className="ask-title">{request.title}</p>
-      <div className="selectable">{request.message}</div>
+    <form className="request-form" ref={form} {...guard} onSubmit={(e: FormEvent) => { e.preventDefault(); accept() }}>
+      <p className="ask-title"><AgentText text={request.title} /></p>
+      <div className="selectable"><AgentText text={request.message} /></div>
       {request.url && (
         <div className="command-line">
-          <code>{request.url}</code>
+          <AgentCode text={request.url} />
           <button type="button" className="btn" onClick={() => void window.hexarch.openExternal(request.url!)}><Icon name="external" size={14} /> Open in browser</button>
         </div>
       )}
@@ -203,20 +207,20 @@ export function FormBody({ request, keys, onDone }: FormProps) {
         return f.type === 'boolean' ? (
           <label key={f.name} className="check">
             <input type="checkbox" checked={value === true} onChange={(e) => set(e.target.checked)} />
-            <span>{f.label}{f.description && <span className="help"><br />{f.description}</span>}</span>
+            <span><AgentText text={f.label} />{f.description && <span className="help"><br /><AgentText text={f.description} /></span>}</span>
           </label>
         ) : (
           <label key={f.name} className="field">
-            <span className="label">{f.label}{!f.required && <span className="faint"> (optional)</span>}</span>
+            <span className="label"><AgentText text={f.label} />{!f.required && <span className="faint"> (optional)</span>}</span>
             {f.type === 'select' ? (
               <select className="select" value={String(value)} onChange={(e) => set(e.target.value)}>
                 <option value="" disabled={f.required}>Choose</option>
-                {f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {f.options?.map((o) => <option key={o.value} value={o.value}>{reveal(o.label)}</option>)}
               </select>
             ) : (
               <input className="input" type={f.type} step="any" value={String(value)} onChange={(e) => set(e.target.value)} />
             )}
-            {f.description && <span className="help">{f.description}</span>}
+            {f.description && <span className="help"><AgentText text={f.description} /></span>}
           </label>
         )
       })}
@@ -259,7 +263,7 @@ export function UnfinishedBody({ loop, unit }: { loop: Loop; unit?: Unit }) {
   const words = items && lastWords(items)
   return (
     <>
-      <p className="ask-title">{loop.title}</p>
+      <p className="ask-title"><AgentText text={loop.title} /></p>
       {unit && unit.todos.length > 0 && <TodoList todos={unit.todos} />}
       {words ? <Markdown text={words} /> : <p>{loop.detail}</p>}
     </>
@@ -270,7 +274,7 @@ export function StalledBody({ loop, unit, now }: { loop: Loop; unit?: Unit; now:
   const tool = lastTool(useTranscript(unit) ?? [])
   return (
     <>
-      <p className="ask-title">{loop.title}</p>
+      <p className="ask-title"><AgentText text={loop.title} /></p>
       <p>{loop.detail}</p>
       {unit && <p className="dim">Last sign of life {age(unit.lastActivityAt, now) === 'now' ? 'just now' : `${age(unit.lastActivityAt, now)} ago`}{unit.activity && `: ${unit.activity}`}</p>}
       {tool?.status === 'running' && (tool.kind === 'command' ? <CommandLine text={tool.title} /> : <p className="mono">{tool.title}</p>)}
@@ -284,7 +288,7 @@ export function ErrorBody({ loop, unit }: { loop: Loop; unit?: Unit }) {
   const text = unit?.error ?? loop.detail
   return (
     <>
-      <p className="ask-title">{loop.title}</p>
+      <p className="ask-title"><AgentText text={loop.title} /></p>
       <pre className="raw raw-error selectable">{text}</pre>
       {loop.detail !== text && <p>{loop.detail}</p>}
       {engine?.problem && <p>{engine.problem}</p>}
@@ -302,38 +306,55 @@ export function ErrorBody({ loop, unit }: { loop: Loop; unit?: Unit }) {
 interface ChangesProps {
   loop: Loop
   unit?: Unit
-  city?: City
   committing: boolean
-  onCommit(message: string): void
+  /** What was typed before the commit was refused. */
+  draft: string
+  onCommit(message: string, state: string): void
 }
 
-export function ChangesBody({ loop, unit, city, committing, onCommit }: ChangesProps) {
-  const { data: diffs, error, loading } = useQuery('diff', { cityId: loop.cityId, unitId: loop.unitId }, city?.git?.changedFiles)
-  const total = (diffs ?? []).reduce((sum, d) => ({ insertions: sum.insertions + d.insertions, deletions: sum.deletions + d.deletions }), { insertions: 0, deletions: 0 })
+const LISTED = 20
+
+export function ChangesBody({ loop, unit, committing, draft, onCommit }: ChangesProps) {
+  // The detail counts files and lines, so it differs when they do.
+  const { data, error, loading, reload } = useQuery('diff', { cityId: loop.cityId, unitId: loop.unitId }, loop.detail)
+  const [all, setAll] = useState(false)
+  const files = data?.files ?? []
+  const total = files.reduce((sum, d) => ({ insertions: sum.insertions + d.insertions, deletions: sum.deletions + d.deletions }), { insertions: 0, deletions: 0 })
   return (
     <>
-      <p className="ask-title">{loop.title}</p>
-      {committing && <CommitForm initial={unit?.objective ?? ''} onCommit={onCommit} />}
-      {error && <p className="error-note">{error}</p>}
-      {loading && !diffs && <p className="faint">Reading the changes</p>}
-      {diffs && (
+      <p className="ask-title"><AgentText text={loop.title} /></p>
+      {committing && <CommitForm initial={draft || unit?.objective} state={data?.state} onCommit={onCommit} />}
+      {error && <p className="error-note">{error} <button type="button" className="link" onClick={reload}>Try again</button></p>}
+      {loading && !data && <p className="faint">Reading the changes</p>}
+      {data && (
         <>
-          <p className="row"><span>{diffs.length} {diffs.length === 1 ? 'file' : 'files'}</span> <DiffStat {...total} /></p>
-          <DiffList diffs={diffs.slice(0, 20)} open={diffs.length <= 2} />
-          {diffs.length > 20 && <p className="faint">and {diffs.length - 20} more files</p>}
+          <p className="row">
+            <span>{plural(files.length, 'file')}</span> <DiffStat {...total} />
+            {files.length > LISTED && !all && <span className="dim">The first {LISTED} are listed. <button type="button" className="link" onClick={() => setAll(true)}>List all {files.length}</button></span>}
+          </p>
+          <DiffList diffs={all ? files : files.slice(0, LISTED)} open={files.length <= 2} />
         </>
       )}
     </>
   )
 }
 
-export function CommitForm({ initial = '', onCommit }: { initial?: string; onCommit(message: string): void }) {
+interface CommitProps {
+  initial?: string
+  /** Names the changes on screen. There is nothing to agree to until they are. */
+  state: string | undefined
+  onCommit(message: string, state: string): void
+}
+
+export function CommitForm({ initial = '', state, onCommit }: CommitProps) {
   const [message, setMessage] = useState(initial)
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { ref.current?.focus(); ref.current?.select() }, [])
-  const commit = () => { if (message.trim()) onCommit(message.trim()) }
+  const { armed, guard } = usePressGuard(state)
+  const ready = message.trim() !== '' && state !== undefined
+  const commit = () => { if (ready && armed()) onCommit(message.trim(), state) }
   return (
-    <div className="commit-form">
+    <div className="commit-form" {...guard}>
       <label className="field">
         <span className="label">Commit message</span>
         <textarea
@@ -341,7 +362,7 @@ export function CommitForm({ initial = '', onCommit }: { initial?: string; onCom
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); commit() } }}
         />
       </label>
-      <div className="row"><button type="button" className="btn btn-primary" disabled={!message.trim()} onClick={commit}>Commit all changes</button></div>
+      <div className="row"><button type="button" className="btn btn-primary" disabled={!ready} onClick={commit}>Commit all changes</button></div>
     </div>
   )
 }

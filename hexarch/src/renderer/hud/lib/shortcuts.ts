@@ -94,3 +94,10 @@ export function isControl(el: ElementLike | null): boolean {
   const role = el.getAttribute('role')
   return role === 'button' || role === 'option' || role === 'menuitem' || role === 'tab' || role === 'listbox'
 }
+
+/** Whether a key presses a button or sends a form, rather than typing something. */
+export function confirms(e: KeyInput, el: ElementLike): boolean {
+  if (e.isComposing) return false
+  if (e.key === 'Enter') return !(e.shiftKey && el.tagName === 'TEXTAREA')
+  return e.key === ' ' && el.tagName === 'BUTTON'
+}

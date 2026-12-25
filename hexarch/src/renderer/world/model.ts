@@ -60,7 +60,7 @@ export function toWorldModel(snapshot: RealmSnapshot, selection: { unitId?: stri
       color: colors.get(u.cityId) ?? 0,
       engine: u.engine,
       status: u.status,
-      activity: u.activity,
+      activity: u.inTerminal ? 'In its terminal' : u.activity,
       escorts: u.escorts.map((e) => ({ id: e.id, status: e.status })),
       loop: heaviest(unitLoops.get(u.id) ?? []),
     })),

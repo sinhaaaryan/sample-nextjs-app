@@ -1,6 +1,8 @@
 import type { FileDiff } from '@shared/types'
+import { reveal } from '@shared/util'
 import { memo, useMemo, useState } from 'react'
 import { parsePatch } from '../lib/diff'
+import { AgentText } from './AgentText'
 import { Icon } from './Icon'
 import './diff.css'
 
@@ -25,19 +27,19 @@ export const DiffFile = memo(function DiffFile({ diff, open: initiallyOpen = tru
     <section className="diff-file">
       <button type="button" className="diff-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={`chev${open ? ' open' : ''}`}><Icon name="right" size={13} /></span>
-        <span className="mono diff-path" title={diff.path}><bdi>{diff.path}</bdi></span>
+        <span className="mono diff-path" title={reveal(diff.path)}><bdi><AgentText text={diff.path} /></bdi></span>
         <span className="faint diff-status">{STATUS[diff.status]}</span>
         <DiffStat insertions={diff.insertions} deletions={diff.deletions} />
       </button>
       {open && (
         <div className="diff-body selectable">
-          {lines.length === 0 && <div className="diff-none">No text to show</div>}
+          {lines.length === 0 && <div className="diff-none">{diff.insertions + diff.deletions > 0 ? 'Too long to show here' : 'No text to show'}</div>}
           <div className="diff-lines">
             {lines.slice(0, limit).map((line, i) => (
               <div key={i} className={`diff-line ${line.kind}`}>
                 <span className="diff-no">{line.new ?? line.old ?? ''}</span>
                 <span className="diff-sign">{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}</span>
-                <span className="diff-text">{line.kind === 'hunk' ? line.text || '…' : line.text || ' '}</span>
+                <span className="diff-text"><AgentText text={line.text || (line.kind === 'hunk' ? '…' : ' ')} /></span>
               </div>
             ))}
           </div>

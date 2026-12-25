@@ -2,8 +2,8 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useRef, useState } from 'react'
-import { message, openPanel } from '../../store'
-import { ENGINE_NAME } from '../lib/format'
+import { closePanel, message, openPanel } from '../../store'
+import { ENGINE_NAME, plural } from '../lib/format'
 import { useUnit } from '../ui/hooks'
 import { Screen } from '../ui/Screen'
 
@@ -70,7 +70,8 @@ export default function TerminalPanel({ unitId, mode }: { unitId: string; mode: 
       title={unit.name} size="full" subtitle={<span className="mono">{unit.cwd}</span>}
       tools={
         <>
-          <span className="dim nowrap"><span className="kbd">⇧Esc</span> closes</span>
+          {unit.inTerminal && unit.queue.length > 0 && <span className="dim nowrap">{plural(unit.queue.length, 'order')} waiting until this is closed</span>}
+          <button type="button" className="btn" title="Close (⇧Esc)" onClick={closePanel}>Close the terminal <span className="kbd">⇧Esc</span></button>
           <div className="segments" role="group" aria-label="Terminal">
             <button type="button" aria-pressed={mode === 'engine'} onClick={() => openPanel({ kind: 'terminal', unitId, mode: 'engine' })}>{ENGINE_NAME[unit.engine]}</button>
             <button type="button" aria-pressed={mode === 'shell'} onClick={() => openPanel({ kind: 'terminal', unitId, mode: 'shell' })}>Shell</button>

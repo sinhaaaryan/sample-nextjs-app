@@ -22,6 +22,8 @@
 .progress .section-title { padding-bottom: 4px; }
 .escorts, .queue { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: var(--text-sm); }
 .escort-age { margin-left: auto; font-size: 12px; }
+.queue-hold { padding: 5px 9px; border-left: 2px solid var(--look); background: rgb(143 184 214 / 0.1); font-size: var(--text-sm); line-height: 1.35; }
+.queue-hold + .queue { margin-top: 5px; }
 .queue .icon-btn { width: 20px; height: 20px; }
 .suggestion { display: flex; gap: 7px; align-items: flex-start; padding: 5px 8px; text-align: left; border: 1px dashed rgb(143 184 214 / 0.5); border-radius: var(--radius); background: none; color: var(--look); font-size: var(--text-sm); line-height: 1.3; cursor: pointer; }
 .suggestion:hover { background: rgb(143 184 214 / 0.1); }

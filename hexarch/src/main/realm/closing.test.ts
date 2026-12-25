@@ -5,6 +5,7 @@ const asks: [string, string, RegExp][] = [
   ['a plain question', 'I looked at both. Should I use Postgres or SQLite?', /Postgres or SQLite/],
   ['an offer', 'All tests pass now.\n\nWould you like me to also update the README?', /update the README/],
   ['want me to', 'Done. The bug was an off-by-one in `slice`. Want me to open a PR?', /open a PR/],
+  ['a file name', 'Both are real bugs.\n\nShould I fix both in `src/money.js` and re-run the tests?', /^Should I fix both in src\/money\.js and re-run the tests\?$/],
   ['options after the question', 'There are two ways to do this. Which would you prefer?\n\n1. **Rewrite** the parser\n2. Patch the lexer', /Which would you prefer/],
   ['options, then a recommendation', 'Which approach should I take?\n\n- A: keep the cache\n- B: drop it\n\nI recommend B, because it is simpler.', /Which approach/],
   ['short afterthought', 'Shall I go ahead and delete the old table? It has 12 rows, all from last year.', /delete the old table/],

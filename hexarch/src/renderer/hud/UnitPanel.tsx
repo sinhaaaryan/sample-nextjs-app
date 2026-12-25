@@ -1,7 +1,8 @@
 import type { EngineFeatures, Escort, Stance, Unit } from '@shared/types'
-import { memo, useState } from 'react'
-import { dispatch, openConversation, openDiff, openPanel, selectCity, setDraft, useRealm } from '../store'
+import { memo, useEffect, useState } from 'react'
+import { dispatch, ensureTranscript, focusLoop, openConversation, openDiff, openPanel, releaseQueue, selectCity, setDraft, useRealm } from '../store'
 import { age, ENGINE_NAME, plural, STANCE_LABEL, STANCES, STATUS_LABEL, statusOf, tokens } from './lib/format'
+import { holdOf } from './lib/queue'
 import { engineProblem, engineUsable } from './TopBar'
 import { TodoList } from './TodoList'
 import { Crest, EngineMark } from './ui/Crest'
@@ -22,7 +23,7 @@ export function UnitPanel({ unitId, compact }: { unitId: string; compact: boolea
       <Header unit={unit} />
       <Pickers unit={unit} features={features.data} />
       <Gauges unit={unit} />
-      {!small && <Progress unit={unit} />}
+      {small ? <QueueHold unit={unit} count /> : <Progress unit={unit} />}
       {!small && features.error && <p className="error-note">{features.error}</p>}
       {!small && <Actions unit={unit} features={features.data} />}
       {compact && (
@@ -69,11 +70,11 @@ function Pickers({ unit, features }: { unit: Unit; features?: EngineFeatures }) 
       <div className="engine-switch" role="group" aria-label="Engine">
         {engines.filter((e) => e.id === unit.engine || demo || e.id !== 'sim').map((e) => {
           const current = e.id === unit.engine
-          const usable = engineUsable(e)
+          const usable = engineUsable(e) && !unit.inTerminal
           return (
             <button
               key={e.id} type="button" aria-pressed={current} disabled={!current && !usable} onClick={() => !current && askSwap(unit, e.id)}
-              title={current ? `Runs on ${e.name}` : usable ? `Hand ${unit.name} over to ${e.name}` : `${e.name}: ${engineProblem(e)}`}
+              title={current ? `Runs on ${e.name}` : usable ? `Hand ${unit.name} over to ${e.name}` : `${e.name}: ${unit.inTerminal ? 'once its terminal is closed' : engineProblem(e)}`}
             >
               <EngineMark engine={e.id} /> {e.name}
             </button>
@@ -142,6 +143,7 @@ function Progress({ unit }: { unit: Unit }) {
       {unit.queue.length > 0 && (
         <div>
           <h3 className="section-title caps">Queued orders</h3>
+          <QueueHold unit={unit} />
           <ol className="queue">
             {unit.queue.map((q) => (
               <li key={q.id} className="row">
@@ -152,6 +154,24 @@ function Progress({ unit }: { unit: Unit }) {
           </ol>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Why the queue does not move, and the way to make it. */
+function QueueHold({ unit, count = false }: { unit: Unit; count?: boolean }) {
+  const loops = useRealm((s) => s.snapshot!.loops)
+  const items = useRealm((s) => s.transcripts[unit.id]?.items)
+  const hold = holdOf(unit, loops, items)
+  const held = !!hold
+  useEffect(() => { if (held) ensureTranscript(unit.id) }, [held, unit.id])
+  if (!hold) return null
+  const loop = hold.requestId && loops.find((l) => l.requestId === hold.requestId && l.state !== 'closed')
+  return (
+    <div className="queue-hold">
+      {count && <b>{plural(unit.queue.length, 'queued order')}. </b>}{hold.why}{' '}
+      {hold.free && <button type="button" className="link" title="The first goes out now, the rest follow one by one" onClick={() => void releaseQueue(unit)}>{unit.queue.length === 1 ? 'Send it now' : 'Send them now'}</button>}
+      {loop && <button type="button" className="link" onClick={() => focusLoop(loop)}>Show it</button>}
     </div>
   )
 }
@@ -171,6 +191,7 @@ const EscortRow = memo(function EscortRow({ escort }: { escort: Escort }) {
 
 function Actions({ unit, features }: { unit: Unit; features?: EngineFeatures }) {
   const running = unit.status === 'working' || unit.status === 'waiting' || unit.status === 'starting'
+  const blocked = (needsIdle?: boolean) => (unit.inTerminal ? 'once its terminal is closed' : needsIdle && running ? 'once it is idle' : undefined)
   return (
     <div className="actions" role="group" aria-label="Actions">
       <Tile icon="chat" label="Talk" note={`Open the conversation with ${unit.name} (C)`} onClick={() => openConversation(unit.id)} />
@@ -179,8 +200,8 @@ function Actions({ unit, features }: { unit: Unit; features?: EngineFeatures }) 
       <Tile icon="shell" label="Terminal" note={`Open ${ENGINE_NAME[unit.engine]} in its own terminal, or a shell`} onClick={() => openPanel({ kind: 'terminal', unitId: unit.id, mode: 'engine' })} />
       {features?.actions.map((a) => (
         <Tile
-          key={a.id} icon={a.icon} label={a.label} short={a.short} danger={a.danger} disabled={a.needsIdle && running}
-          note={a.needsIdle && running ? `${a.description} (once it is idle)` : a.description} onClick={() => askAction(unit, a)}
+          key={a.id} icon={a.icon} label={a.label} short={a.short} danger={a.danger} disabled={!!blocked(a.needsIdle)}
+          note={blocked(a.needsIdle) ? `${a.description} (${blocked(a.needsIdle)})` : a.description} onClick={() => askAction(unit, a)}
         />
       ))}
       <Tile icon="rename" label="Rename" note="Give it another name" onClick={() => askRename(unit)} />

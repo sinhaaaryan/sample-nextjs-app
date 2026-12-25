@@ -11,7 +11,7 @@ export function parsePatch(patch: string): DiffLine[] {
   let oldLine = 1
   let newLine = 1
   let inHunk = false
-  const raw = patch.replace(/\n$/, '').split('\n')
+  const raw = patch.replace(/\r?\n$/, '').split(/\r?\n/)
   for (const line of raw) {
     const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line)
     if (header) {

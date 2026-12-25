@@ -1,11 +1,12 @@
 import type { RealmCommand } from '@shared/commands'
 import type { Loop } from '@shared/types'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { answerLoop, cardShown, currentLoops, isArmed, loopDraft, nextLoop, openConversation, openDiff, openPanel, pressTurnButton, setDraft, useRealm, type FocusedLoop } from '../../store'
+import { answerLoop, cardShown, commitDraft, commitLoop, currentLoops, isArmed, loopDraft, nextLoop, openConversation, openDiff, openPanel, pressTurnButton, setDraft, useRealm, type FocusedLoop } from '../../store'
 import { answersFor, replyCommand, replyPrompt, type Answer } from '../lib/answers'
 import { age, LOOP_LABEL, WEIGHT_LABEL } from '../lib/format'
 import { loopHeadline, needing } from '../lib/loops'
 import { LoopBadge } from '../LoopStack'
+import { AgentText } from '../ui/AgentText'
 import { Crest } from '../ui/Crest'
 import { useNow } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -24,6 +25,7 @@ export function LoopCard({ focused }: { focused: FocusedLoop }) {
   const snoozing = useRealm((s) => s.snoozing)
   const committing = useRealm((s) => s.committing)
   const draft = useRealm((s) => s.drafts[loopDraft(loop)] ?? '')
+  const refused = useRealm((s) => s.drafts[commitDraft(loop)] ?? '')
   const now = useNow()
   const card = useRef<HTMLElement>(null)
   const replyRef = useRef<HTMLTextAreaElement>(null)
@@ -135,17 +137,22 @@ export function LoopCard({ focused }: { focused: FocusedLoop }) {
         {request?.kind === 'form' && unit && (
           <FormBody request={request} keys={bodyKeys} onDone={(response) => send([{ type: 'unit.respond', unitId: unit.id, requestId: request.id, response }])} />
         )}
-        {loop.requestId && !request && <p>{loop.detail}</p>}
+        {loop.requestId && !request && <p><AgentText text={loop.detail} /></p>}
         {(loop.kind === 'report' || loop.kind === 'reply') && <ProseBody loop={loop} unit={unit} />}
         {loop.kind === 'unfinished' && <UnfinishedBody loop={loop} unit={unit} />}
         {loop.kind === 'stalled' && <StalledBody loop={loop} unit={unit} now={now} />}
         {loop.kind === 'error' && <ErrorBody loop={loop} unit={unit} />}
         {loop.kind === 'changes' && (
-          <ChangesBody loop={loop} unit={unit} city={city} committing={committing} onCommit={(message) => send([{ type: 'city.commit', cityId: loop.cityId, unitId: loop.unitId, message }])} />
+          <ChangesBody loop={loop} unit={unit} committing={committing} draft={refused} onCommit={(message, state) => void (!gone && commitLoop(loop, message, state))} />
         )}
       </div>
 
       <footer className="card-foot">
+        {request?.kind === 'permission' && !!request.tool.warnings?.length && (
+          <ul className="warnings">
+            {request.tool.warnings.map((warning) => <li key={warning}><Icon name="error" size={15} /> <span><AgentText text={warning} /></span></li>)}
+          </ul>
+        )}
         {committing && loop.kind === 'changes' ? null : (
           answers.length > 0 && !gone && (
             <ol className="answers">
@@ -153,8 +160,8 @@ export function LoopCard({ focused }: { focused: FocusedLoop }) {
                 <li key={answer.id}>
                   <button type="button" className="answer" data-tone={answer.tone} onClick={() => choose(answer)} disabled={snoozing}>
                     <span className="kbd">{i + 1}</span>
-                    <span className="answer-label">{answer.label}</span>
-                    {answer.detail && <span className="answer-detail ellipsis" title={answer.detail}>{answer.detail}</span>}
+                    <span className="answer-label"><AgentText text={answer.label} /></span>
+                    {answer.detail && <span className={`answer-detail${request ? '' : ' ellipsis'}`} title={answer.detail}><AgentText text={answer.detail} /></span>}
                   </button>
                 </li>
               ))}
@@ -171,6 +178,7 @@ export function LoopCard({ focused }: { focused: FocusedLoop }) {
                 if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
+                  if (e.repeat) return
                   if (draft.trim()) reply()
                   else pressTurnButton()
                 } else if (e.key === 'Tab' && !e.shiftKey && !draft) {

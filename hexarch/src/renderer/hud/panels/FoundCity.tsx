@@ -1,6 +1,8 @@
 import type { Hex } from '@shared/types'
 import { useState } from 'react'
 import { addTrustedProject, closePanel, message, toast, TRUST_NOTICE, useRealm } from '../../store'
+import { AgentText } from '../ui/AgentText'
+import { usePressGuard } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { Screen } from '../ui/Screen'
 
@@ -21,8 +23,11 @@ export function FoundCity({ hex }: { hex?: Hex }) {
   const folder = path.trim().replace(/\/+$/, '')
   const existing = cities.find((c) => c.path === folder)
 
+  // The notice has to have been read before it is agreed to.
+  const { armed, guard } = usePressGuard(!!folder && !existing)
+
   const found = async () => {
-    if (!folder || existing || busy) return
+    if (!folder || existing || busy || !armed()) return
     setBusy(true)
     await addTrustedProject({ type: 'city.found', path: folder, name: name.trim() || undefined, hex })
     setBusy(false)
@@ -38,7 +43,7 @@ export function FoundCity({ hex }: { hex?: Hex }) {
         </>
       }
     >
-      <form id="found-city" className="stack" onSubmit={(e) => { e.preventDefault(); void found() }}>
+      <form id="found-city" className="stack" {...guard} onSubmit={(e) => { e.preventDefault(); void found() }}>
         <p className="dim">A city is a project folder. Units you place there work in it.</p>
         <label className="field">
           <span className="label">Folder</span>
@@ -49,7 +54,7 @@ export function FoundCity({ hex }: { hex?: Hex }) {
         </label>
         {folder && !existing && (
           <div className="trust-notice">
-            <p className="mono selectable">{folder}</p>
+            <p className="mono selectable"><AgentText text={folder} /></p>
             <p>{TRUST_NOTICE}</p>
           </div>
         )}

@@ -30,6 +30,8 @@ it('numbers diff lines on both sides', () => {
   ])
 })
 
+it('takes Windows line ends for what they are', () => expect(parsePatch('@@ -1 +1 @@\r\n-a\r\n+b\r\n').map((l) => l.text)).toEqual(['', 'a', 'b']))
+
 it('keeps the parts of a snapshot that did not change', () => {
   const old = { units: [{ id: 'a', n: 1 }, { id: 'b', n: 1 }], turn: { number: 1 } }
   const next = reuse(old, { units: [{ id: 'c', n: 0 }, { id: 'a', n: 1 }, { id: 'b', n: 2 }], turn: { number: 1 } })

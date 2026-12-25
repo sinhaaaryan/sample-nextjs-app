@@ -4,6 +4,7 @@ import { currentLoops, dispatch, focusLoop, useRealm } from '../store'
 import { age, LOOP_LABEL, plural, WEIGHT_LABEL } from './lib/format'
 import { loopHeadline, loopSubtitle, needing } from './lib/loops'
 import './loopstack.css'
+import { AgentText } from './ui/AgentText'
 import { useNow } from './ui/hooks'
 import { Icon } from './ui/Icon'
 
@@ -35,7 +36,7 @@ export function LoopStack() {
               <LoopBadge loop={loop} />
               <span className="loop-text">
                 <span className="loop-headline">{loopHeadline(loop, snapshot)}</span>
-                <span className="loop-title ellipsis">{loopSubtitle(loop, snapshot)}</span>
+                <span className="loop-title ellipsis"><AgentText text={loopSubtitle(loop, snapshot)} /></span>
               </span>
               <span className="loop-age num">{age(loop.openedAt, now)}</span>
             </button>

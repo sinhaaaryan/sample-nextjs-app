@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ensureTranscript, useRealm, type Dialog, type DialogField } from '../store'
 import { age } from './lib/format'
+import { AgentText } from './ui/AgentText'
+import { usePressGuard } from './ui/hooks'
 import './dialog.css'
 import { excerpt } from '@shared/util'
 
@@ -12,13 +14,15 @@ export function DialogHost({ dialog }: { dialog: Dialog }) {
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries((dialog.fields ?? []).map((f) => [f.name, f.initial ?? (f.type === 'boolean' ? false : f.type === 'select' && f.required ? (f.options?.[0]?.value ?? '') : '')])),
   )
+  const { armed, guard } = usePressGuard()
   const missing = dialog.fields?.some((f) => f.required && f.type !== 'boolean' && !String(values[f.name] ?? '').trim())
 
   useEffect(() => {
     const before = document.activeElement
     const form = ref.current!
-    const first = form.querySelector<HTMLElement>('input, textarea, select') ?? form.querySelector<HTMLElement>('button[type=submit]')
-    first?.focus()
+    const first = form.querySelector<HTMLElement>(dialog.danger ? '[data-cancel]' : 'input, textarea, select') ?? form.querySelector<HTMLElement>('button[type=submit]')
+    // A long text starts at its beginning, not where the buttons are.
+    first?.focus({ preventScroll: true })
     if (first instanceof HTMLInputElement) first.select()
     return () => { if (before instanceof HTMLElement && before.isConnected) before.focus() }
   }, [])
@@ -31,15 +35,15 @@ export function DialogHost({ dialog }: { dialog: Dialog }) {
   }
 
   return (
-    <div className="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="dialog frame" role={dialog.fields ? 'dialog' : 'alertdialog'} aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-body" ref={ref} onSubmit={submit}>
+    <div className="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && armed() && close()}>
+      <form className="dialog frame" role={dialog.fields ? 'dialog' : 'alertdialog'} aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-body" ref={ref} onSubmit={submit} {...guard}>
         <h2 id="dialog-title">{dialog.title}</h2>
-        {dialog.body && <div id="dialog-body" className="dialog-text">{dialog.body}</div>}
+        {dialog.body && <div id="dialog-body" className="dialog-text">{typeof dialog.body === 'string' ? <AgentText text={dialog.body} foldGaps /> : dialog.body}</div>}
         {dialog.fields?.map((f) => (
           <Field key={f.name} field={f} unitId={dialog.unitId} value={values[f.name] ?? ''} onChange={(v) => setValues({ ...values, [f.name]: v })} onSubmit={() => ref.current?.requestSubmit()} />
         ))}
         <footer>
-          <button type="button" className="btn" onClick={close}>Cancel</button>
+          <button type="button" className="btn" data-cancel onClick={close}>Cancel</button>
           <button type="submit" className={`btn ${dialog.danger ? 'btn-danger' : 'btn-primary'}`} disabled={missing}>{dialog.confirm}</button>
         </footer>
       </form>

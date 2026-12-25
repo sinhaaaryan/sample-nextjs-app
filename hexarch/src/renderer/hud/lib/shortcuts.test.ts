@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backLevel, isControl, isTyping, shortcutFor, type KeyContext } from './shortcuts'
+import { backLevel, confirms, isControl, isTyping, shortcutFor, type KeyContext } from './shortcuts'
 
 const ctx = (over: Partial<KeyContext> = {}): KeyContext => ({ typing: false, onControl: false, modal: false, card: false, ...over })
 const element = (tagName: string, type?: string, role: string | null = null) => ({ tagName, type, getAttribute: () => role })
@@ -46,6 +46,14 @@ it('goes back one level at a time, innermost first', () => {
   expect(backLevel({ card: true, selection: true })).toBe('card')
   expect(backLevel({ voice: true, typing: true })).toBe('voice')
   expect(backLevel({})).toBeUndefined()
+})
+
+it('knows which keys confirm something, as opposed to typing', () => {
+  expect(confirms({ key: 'Enter' }, element('INPUT'))).toBe(true)
+  expect(confirms({ key: 'Enter', shiftKey: true }, element('TEXTAREA'))).toBe(false)
+  expect(confirms({ key: 'Enter', isComposing: true }, element('INPUT'))).toBe(false)
+  expect(confirms({ key: ' ' }, element('BUTTON'))).toBe(true)
+  expect(confirms({ key: ' ' }, element('INPUT'))).toBe(false)
 })
 
 it('tells text fields from other controls', () => {

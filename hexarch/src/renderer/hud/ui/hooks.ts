@@ -1,8 +1,10 @@
 import type { RealmQueries, RealmQuery } from '@shared/commands'
 import type { City, Unit } from '@shared/types'
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react'
 import { message, services, useRealm } from '../../store'
 import type { VoiceState } from '../../voice/types'
+import { seenLongEnough } from '../lib/loops'
+import { confirms } from '../lib/shortcuts'
 
 /** Re-renders as time passes, for ages and durations. */
 export function useNow(everyMs = 20_000): number {
@@ -12,6 +14,28 @@ export function useNow(everyMs = 20_000): number {
     return () => clearInterval(timer)
   }, [everyMs])
   return now
+}
+
+/**
+ * For what comes up right under a press: a second click, or a key still held down, was meant for what was there
+ * before. `armed` tells whether the press being handled came after `step` had been on screen for a moment; `guard`
+ * goes on the element around the buttons and fields, and keeps early and repeated presses from them.
+ */
+export function usePressGuard(step: unknown = 0) {
+  const shownAt = useRef<number>(undefined)
+  useLayoutEffect(() => {
+    shownAt.current = undefined
+    // The first callback runs before it is painted, the second one after.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { shownAt.current = performance.now() }) })
+    return () => cancelAnimationFrame(frame)
+  }, [step])
+  const armed = () => seenLongEnough(shownAt.current, window.event?.timeStamp ?? performance.now())
+  const swallow = (e: KeyboardEvent | MouseEvent) => { e.preventDefault(); e.stopPropagation() }
+  const guard = {
+    onKeyDownCapture: (e: KeyboardEvent) => { if (confirms(e.nativeEvent, e.target as HTMLElement) && (e.repeat || !armed())) swallow(e) },
+    onClickCapture: (e: MouseEvent) => { if ((e.target as HTMLElement).closest('[type=submit]') && !armed()) swallow(e) },
+  }
+  return { armed, guard }
 }
 
 export const useUnit = (id: string | undefined): Unit | undefined => useRealm((s) => s.snapshot?.units.find((u) => u.id === id))

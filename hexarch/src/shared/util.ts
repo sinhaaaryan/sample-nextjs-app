@@ -12,11 +12,11 @@ export function excerpt(text: string, max = 80): string {
 }
 
 /**
- * Characters that change how the text around them looks without being seen: controls, direction overrides
- * and zero-width ones. Anything the user is asked to approve goes through this, so that what they read is
- * what will run.
+ * Characters that change how the text around them looks without being seen: controls, direction overrides,
+ * zero-width ones and letters drawn blank. Anything the user is asked to approve goes through this, so that
+ * what they read is what will run.
  */
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu
+const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]|[\u{e0000}-\u{e007f}]/gu
 
 export const reveal = (text: string): string =>
   text.replace(/\r\n/g, '\n').replace(UNSEEN, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`)

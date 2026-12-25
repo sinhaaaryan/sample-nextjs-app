@@ -21,6 +21,15 @@ it('reaches every command the realm knows', () => {
   const all = realmCommandSchema.options.map((o) => o.shape.type.value)
   expect(all.filter((type) => !reached.has(type))).toEqual([])
 })
+it('offers to send on orders that are held, and leaves the engine alone while its terminal is open', () => {
+  const ids = (over: object) => {
+    const units = [aUnit('ada', { queue: [order], ...over })]
+    return paletteEntries({ snapshot: { ...snapshot, units }, selectedUnitId: 'ada', features }).map((e) => e.id)
+  }
+  expect(ids({})).toEqual(expect.arrayContaining(['u.release', 'u.act.compact', 'u.swap.codex']))
+  const open = ids({ inTerminal: true, status: 'dormant' })
+  for (const id of ['u.release', 'u.act.compact', 'u.swap.codex']) expect(open).not.toContain(id)
+})
 it('has no two entries with the same id', () => expect(new Set(entries.map((e) => e.id)).size).toBe(entries.length))
 it('does not offer to close a loop whose agent is waiting for an answer', () => {
   const asked = { ...snapshot, loops: [aLoop('1', 'permission', 'ada', { requestId: 'r' })] }

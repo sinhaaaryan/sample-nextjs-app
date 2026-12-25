@@ -49,6 +49,11 @@ const RHETORICAL =
 const DIRECTED =
   /\b(you|your|shall|should (i|we|it|this|these|the|that)|do we|can i|may i|could i|ok(ay)? (to|if|with)|want me|prefer|which|either|sound good|look (good|right)|go ahead|proceed)\b/i
 
+/** Hides sentence marks that do not end a sentence, as in `money.js`, behind private characters. */
+const MARKS = '.?!'
+const mask = (text: string): string => text.replace(/[.?!]/g, (mark) => String.fromCharCode(0xe000 + MARKS.indexOf(mark)))
+const unmask = (text: string): string => text.replace(/[\ue000-\ue002]/g, (hidden) => MARKS[hidden.charCodeAt(0) - 0xe000]!)
+
 function stripNoise(text: string): string {
   const prose: string[] = []
   let fence: string | undefined
@@ -70,12 +75,12 @@ function stripNoise(text: string): string {
     .slice(-TAIL)
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
     .replace(/https?:\/\/\S+/g, 'link')
-    .replace(/`([^`\n]*)`/g, (_, code: string) => code.replace(/[?.!]/g, ' '))
+    .replace(/`([^`\n]*)`/g, (_, code: string) => mask(code))
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     // Quoted questions belong to whoever is quoted. One that fills a whole line is kept.
     .replace(/"[^"\n]*"/g, (quote, at: number, whole: string) =>
-      at === 0 || whole[at - 1] === '\n' ? quote : quote.replace(/[?.!]/g, ' '))
+      at === 0 || whole[at - 1] === '\n' ? quote : mask(quote))
 }
 
 const isHeading = (line: string): boolean => /^#{1,6}\s/.test(line) || /^(\*\*|__)[^*_]+(\*\*|__):?$/.test(line)
@@ -161,6 +166,6 @@ export function findAsk(message: string): string | undefined {
 }
 
 function shorten(sentence: string): string {
-  const text = sentence.replace(/\s+/g, ' ').trim()
+  const text = unmask(sentence).replace(/\s+/g, ' ').trim()
   return text.length <= MAX_QUESTION ? text : `${text.slice(0, MAX_QUESTION - 1).trimEnd()}…`
 }

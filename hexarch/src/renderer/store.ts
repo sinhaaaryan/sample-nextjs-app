@@ -1,5 +1,5 @@
 import type { CommandOf, CommandResult, RealmCommand, RealmEvent } from '@shared/commands'
-import type { ActionArg, Hex, ImageInput, Loop, RealmSnapshot, TranscriptOp } from '@shared/types'
+import type { ActionArg, Hex, ImageInput, Loop, RealmSnapshot, TranscriptOp, Unit } from '@shared/types'
 import type { ReactNode } from 'react'
 import { create } from 'zustand'
 import { afterAnswer, loopHeadline, needing, openLoops, seenLongEnough, settles, standingRequest, stepLoop, turnButton } from './hud/lib/loops'
@@ -18,7 +18,7 @@ export type Panel =
   | { kind: 'new-unit'; cityId?: string; hex?: Hex }
   | { kind: 'found-city'; hex?: Hex }
   | { kind: 'terminal'; unitId: string; mode: 'engine' | 'shell' }
-  | { kind: 'diff'; cityId: string; unitId?: string }
+  | { kind: 'diff'; cityId: string; unitId?: string; commit?: boolean }
   | { kind: 'output'; title: string; markdown: string }
 
 export interface DialogField extends ActionArg {
@@ -314,6 +314,7 @@ export const currentLoops = (state: Pick<RealmState, 'snapshot' | 'handled'>): L
   openLoops(state.snapshot?.loops ?? [], new Set(state.handled.keys()))
 
 export const loopDraft = (loop: Loop): string => `loop:${loop.id}`
+export const commitDraft = (loop: Loop): string => `commit:${loop.id}`
 
 export function focusLoop(loop: Loop): void {
   set({
@@ -351,15 +352,23 @@ function moveOn(from: Loop): void {
 }
 
 /** Answers the focused loop and shows the next one at once; comes back if it did not go through. */
-export async function answerLoop(loop: Loop, commands: readonly RealmCommand[]): Promise<void> {
+export async function answerLoop(loop: Loop, commands: readonly RealmCommand[]): Promise<boolean> {
   const { [loopDraft(loop)]: draft, ...drafts } = get().drafts
   set({ handled: new Map(get().handled).set(loop.id, Date.now()), drafts })
   if (get().focused?.loop.id === loop.id) moveOn(loop)
-  if (await dispatchAll(commands)) return
+  if (await dispatchAll(commands)) return true
   const handled = new Map(get().handled)
   handled.delete(loop.id)
   set({ handled, drafts: draft ? { ...get().drafts, [loopDraft(loop)]: draft } : get().drafts })
   focusLoop(loop)
+  return false
+}
+
+/** Commits what the card showed. When that is refused the card comes back with the changes as they are now, and the message. */
+export async function commitLoop(loop: Loop, message: string, state: string): Promise<void> {
+  const done = await answerLoop(loop, [{ type: 'city.commit', cityId: loop.cityId, unitId: loop.unitId, message, state }])
+  setDraft(commitDraft(loop), done ? '' : message)
+  if (!done) set({ committing: true })
 }
 
 /** The card reports itself once painted. */
@@ -371,16 +380,25 @@ export function cardShown(loopId: string): void {
 /** Judged by when the key or button was pressed: a slow frame can hand the press over much later. */
 export const isArmed = (focused: FocusedLoop | null): boolean => !!focused && seenLongEnough(focused.shownAt, window.event?.timeStamp ?? performance.now())
 
+/** The second click of a double-click on the last report must not end the turn. */
+const SAME_PRESS_MS = 500
+let readAt = -Infinity
+
 export function pressTurnButton(): void {
   const state = get()
   if (!state.snapshot) return
   const open = currentLoops(state)
   const button = turnButton(state.snapshot, open, state.focused?.loop.id)
   const target = open.find((l) => l.id === button.loopId)
-  if (button.mode === 'end') return void finishTurn(false)
+  if (button.mode === 'end') {
+    if (performance.now() - readAt > SAME_PRESS_MS) void finishTurn(false)
+    return
+  }
   if (!target) return
   if (button.mode === 'read') {
-    if (isArmed(state.focused)) void answerLoop(target, [{ type: 'loop.close', loopId: target.id }])
+    if (!isArmed(state.focused)) return
+    readAt = performance.now()
+    void answerLoop(target, [{ type: 'loop.close', loopId: target.id }])
   } else if (button.mode === 'go') {
     if (state.focused) set({ passed: new Set(state.passed).add(state.focused.loop.id) })
     focusLoop(target)
@@ -521,6 +539,10 @@ export function back(): void {
   }
 }
 
+/** Sends a unit on with the orders it has been holding. */
+export const releaseQueue = (unit: Unit): Promise<void> =>
+  perform({ type: 'commands', commands: [{ type: 'unit.order', unitId: unit.id, text: '', via: 'text' }], say: `${unit.name} goes on with its queued orders` })
+
 /* ------------------------------------------------------------- intents */
 
 /** Carries out what the command bar or voice understood. */
@@ -534,7 +556,7 @@ export async function perform(intent: Intent): Promise<void> {
       if (founding) return askTrust(founding)
       const { focused, snapshot } = get()
       const loop = focused?.loop
-      if (loop && intent.commands.some((c) => settles(c, loop, standingRequest(loop, snapshot?.units ?? [])))) return answerLoop(loop, intent.commands)
+      if (loop && intent.commands.some((c) => settles(c, loop, standingRequest(loop, snapshot?.units ?? [])))) return void (await answerLoop(loop, intent.commands))
       if (await dispatchAll(intent.commands)) toast('done', intent.say)
     }
   }

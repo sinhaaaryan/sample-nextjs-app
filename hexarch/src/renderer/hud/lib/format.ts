@@ -49,26 +49,32 @@ export function shortPath(path: string, max = 48): string {
 
 export const isClean = (git: GitState): boolean => git.changedFiles === 0
 
-export const STATUS_LABEL: Record<UnitStatus, string> = {
+/** 'terminal' while the engine's own terminal has the session. */
+export type ShownStatus = UnitStatus | 'terminal'
+
+export const STATUS_LABEL: Record<ShownStatus, string> = {
   dormant: 'Asleep',
   starting: 'Starting',
   idle: 'Waiting for orders',
   working: 'Working',
   waiting: 'Stopped until you answer',
+  terminal: 'Open in its terminal',
   failed: 'Failed',
 }
 
-export const STATUS_SHORT: Record<UnitStatus, string> = {
+export const STATUS_SHORT: Record<ShownStatus, string> = {
   dormant: 'Asleep',
   starting: 'Starting',
   idle: 'Idle',
   working: 'Working',
   waiting: 'Needs you',
+  terminal: 'In terminal',
   failed: 'Failed',
 }
 
 /** A question can outlive the turn that asked it, so an idle unit may still be waiting for you. Standing requests hold nobody up. */
-export const statusOf = (unit: Pick<Unit, 'status' | 'requests'>): UnitStatus => (unit.requests.some((r) => !r.standing) ? 'waiting' : unit.status)
+export const statusOf = (unit: Pick<Unit, 'status' | 'requests' | 'inTerminal'>): ShownStatus =>
+  unit.inTerminal ? 'terminal' : unit.requests.some((r) => !r.standing) ? 'waiting' : unit.status
 
 export const STANCE_LABEL: Record<Stance, string> = {
   plan: 'Plan only',

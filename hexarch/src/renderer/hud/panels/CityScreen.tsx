@@ -2,7 +2,6 @@ import type { City, PastSession, Unit } from '@shared/types'
 import { useState } from 'react'
 import { closePanel, dispatch, openDiff, openPanel, selectUnit, useRealm } from '../../store'
 import { bannerColor } from '../../world/palette'
-import { CommitForm } from '../card/bodies'
 import { age, ENGINE_NAME, plural, shortPath, STATUS_SHORT, statusOf } from '../lib/format'
 import { askRemoveCity, askRenameCity } from '../palette'
 import { Crest, EngineMark } from '../ui/Crest'
@@ -98,7 +97,6 @@ function Backlog({ city, units }: { city: City; units: Unit[] }) {
 }
 
 function Git({ city }: { city: City }) {
-  const [committing, setCommitting] = useState(false)
   const { git } = city
   const refresh = <button type="button" className="icon-btn" aria-label="Refresh git state" title="Refresh" onClick={() => void dispatch({ type: 'city.refresh', cityId: city.id })}><Icon name="refresh" size={15} /></button>
   if (!git) return <section><h3 className="section-title caps row">Git {refresh}</h3><p className="dim">This folder is not a git repository, so there are no diffs, commits or worktrees.</p></section>
@@ -109,11 +107,7 @@ function Git({ city }: { city: City }) {
       {git.changedFiles === 0 ? <p className="dim">Nothing to commit.</p> : (
         <>
           <p className="row">{plural(git.changedFiles, 'file')} changed <DiffStat insertions={git.insertions} deletions={git.deletions} /></p>
-          {committing ? (
-            <CommitForm onCommit={(message) => { setCommitting(false); void dispatch({ type: 'city.commit', cityId: city.id, message }) }} />
-          ) : (
-            <div className="row"><button type="button" className="btn btn-primary" onClick={() => setCommitting(true)}>Commit</button><button type="button" className="btn" onClick={() => openDiff(undefined, city.id)}>See the diff</button></div>
-          )}
+          <div className="row"><button type="button" className="btn btn-primary" onClick={() => openPanel({ kind: 'diff', cityId: city.id, commit: true })}>Commit</button><button type="button" className="btn" onClick={() => openDiff(undefined, city.id)}>See the diff</button></div>
         </>
       )}
     </section>

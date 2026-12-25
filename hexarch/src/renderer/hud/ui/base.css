@@ -152,6 +152,7 @@ textarea.input { resize: none; line-height: 1.4; display: block; }
 .dot[data-state='waiting'] { background: var(--needs); }
 .dot[data-state='failed'], .dot[data-state='bad'] { background: var(--fail); }
 .dot[data-state='idle'] { background: var(--ivory-dim); }
+.dot[data-state='terminal'] { background: none; box-shadow: inset 0 0 0 1.5px var(--ivory); }
 .dot[data-state='dormant'] { background: none; box-shadow: inset 0 0 0 1.5px var(--ivory-faint); }
 
 .stats-add { color: #7fcfae; }
@@ -161,7 +162,13 @@ textarea.input { resize: none; line-height: 1.4; display: block; }
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; background: var(--ink-950); border: var(--hairline-soft);
   border-radius: var(--radius); font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.command-line > code { flex: 1; min-width: 0; font: inherit; user-select: text; cursor: text; max-height: 220px; overflow: auto; }
+
+.agent-code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-code > code { display: block; max-height: 12lh; overflow: hidden; font: inherit; user-select: text; cursor: text; }
+.agent-code > code[data-all] { max-height: none; }
+.agent-code > .link { margin-top: 5px; font: var(--text-sm) / 1.4 var(--font-body); }
+/* Stands for characters that cannot be seen themselves. */
+.mark { border-radius: 2px; background: rgb(224 96 76 / 0.3); box-shadow: 0 0 0 1px rgb(224 96 76 / 0.55); color: #ffd9d1; }
 
 .empty-note { padding: 14px; color: var(--ivory-faint); font-size: var(--text-sm); text-align: center; }
 .error-note { padding: 8px 11px; border-left: 2px solid var(--fail); background: rgb(224 96 76 / 0.1); font-size: var(--text-sm); }

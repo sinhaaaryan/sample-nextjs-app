@@ -24,7 +24,7 @@ export function PanelHost({ panel }: { panel: Panel }) {
     case 'shortcuts': return <Shortcuts />
     case 'new-unit': return <NewUnit cityId={panel.cityId} hex={panel.hex} />
     case 'found-city': return <FoundCity hex={panel.hex} />
-    case 'diff': return <DiffPanel key={panel.cityId + panel.unitId} cityId={panel.cityId} unitId={panel.unitId} />
+    case 'diff': return <DiffPanel key={panel.cityId + panel.unitId} cityId={panel.cityId} unitId={panel.unitId} commit={panel.commit} />
     case 'terminal': return <Suspense fallback={null}><TerminalPanel key={panel.unitId + panel.mode} unitId={panel.unitId} mode={panel.mode} /></Suspense>
     case 'output': return <Screen title={panel.title}><Markdown text={panel.markdown} /></Screen>
   }
