@@ -36,7 +36,11 @@ export const realmCommandSchema = z.discriminatedUnion('type', [
   /** Takes the project off the map and closes its units. Never touches files. */
   z.object({ type: z.literal('city.remove'), cityId: id }),
   z.object({ type: z.literal('city.refresh'), cityId: id }),
-  z.object({ type: z.literal('city.commit'), cityId: id, unitId: id.optional(), message: z.string().min(1).max(20_000) }),
+  /**
+   * Commits everything in the directory. `state` is the one the shown diff came with: the commit is refused when the
+   * files have changed since. Without it, the commit is refused while a unit is at work there.
+   */
+  z.object({ type: z.literal('city.commit'), cityId: id, unitId: id.optional(), message: z.string().min(1).max(20_000), state: z.string().max(200).optional() }),
   z.object({ type: z.literal('backlog.add'), cityId: id, text: text.min(1), images: z.array(image).max(10).optional() }),
   z.object({ type: z.literal('backlog.remove'), cityId: id, orderId: id }),
   z.object({ type: z.literal('backlog.assign'), cityId: id, orderId: id, unitId: id }),
@@ -119,7 +123,8 @@ export interface RealmQueries {
   /** For an existing unit, or for an engine in a city before spawning. */
   features: { args: { unitId: string } | { engine: EngineId; cityId: string }; result: EngineFeatures }
   /** Uncommitted changes in the city, or in the unit's worktree. */
-  diff: { args: { cityId: string; unitId?: string }; result: FileDiff[] }
+  /** `state` names exactly what is shown; pass it on to `city.commit`. */
+  diff: { args: { cityId: string; unitId?: string }; result: { files: FileDiff[]; state: string } }
   pastSessions: { args: { cityId: string }; result: PastSession[] }
   /** Project files matching a query, for @mentions. */
   files: { args: { cityId: string; unitId?: string; query: string }; result: string[] }

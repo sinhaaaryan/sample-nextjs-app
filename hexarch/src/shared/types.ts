@@ -113,6 +113,8 @@ export interface Unit {
   escorts: Escort[]
   queue: QueuedOrder[]
   requests: PendingRequest[]
+  /** The engine's own terminal has the session. Orders wait until it closes. */
+  inTerminal?: boolean
   /** Follow-up the engine suggests, if any. */
   suggestion?: string
   createdAt: number
@@ -196,7 +198,16 @@ export type PendingRequest =
       kind: 'permission'
       title: string
       reason?: string
-      tool: { name: string; kind: ToolKind; command?: string; cwd?: string; diffs?: FileDiff[]; input?: unknown }
+      tool: {
+        name: string
+        kind: ToolKind
+        command?: string
+        cwd?: string
+        diffs?: FileDiff[]
+        input?: unknown
+        /** What the command or diff alone would not tell: "Replaces a file too large to show", "Runs outside the sandbox". */
+        warnings?: string[]
+      }
       options: RequestOption[]
     })
   | (RequestBase & { kind: 'question'; title: string; questions: Question[] })
