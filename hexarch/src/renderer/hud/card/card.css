@@ -1,0 +1,79 @@
+.loop-card { display: flex; flex-direction: column; width: min(100%, 640px); max-height: 100%; min-height: 0; animation: deal 200ms var(--ease); }
+.loop-card:focus { outline: none; }
+@keyframes deal { from { opacity: 0; transform: translateX(26px); } }
+@media (min-width: 1800px) { .loop-card { width: min(100%, 760px); } }
+
+/* The lit edge says at a glance whether somebody is stopped. */
+.loop-card[data-weight='blocking'] { --edge: var(--needs); }
+.loop-card[data-weight='attention'] { --edge: var(--look); }
+.loop-card[data-weight='housekeeping'] { --edge: var(--chore); }
+.card-head { position: relative; display: flex; align-items: center; gap: 12px; padding: 13px 12px 10px 18px; flex: none; }
+.card-head::before { content: ''; position: absolute; top: 0; left: 24px; right: 24px; height: 2px; background: linear-gradient(90deg, transparent, var(--edge) 25%, var(--edge) 75%, transparent); }
+.card-head h2 { font-size: 21px; font-weight: 700; line-height: 1.15; }
+.card-meta { display: flex; gap: 11px; color: var(--ivory-dim); font-size: var(--text-sm); }
+.card-kind { display: inline-flex; align-items: center; gap: 4px; color: var(--edge); font-weight: 700; }
+.card-nav { display: flex; align-items: center; align-self: flex-start; color: var(--ivory-dim); font-size: var(--text-sm); white-space: nowrap; }
+.flip { display: grid; transform: scaleX(-1); }
+
+.card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding: 12px 18px; }
+.card-body > * { flex: none; min-width: 0; max-width: 100%; }
+.card-objective { font-size: var(--text-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-objective .dim::after { content: ':'; }
+.ask-title { font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.reason { color: var(--ivory-dim); overflow-wrap: anywhere; }
+.gone-note { padding: 7px 11px; border-left: 2px solid var(--look); background: rgb(143 184 214 / 0.1); font-size: var(--text-sm); }
+
+.raw { margin: 0; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--ink-950); border: var(--hairline-soft); border-radius: var(--radius); font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.raw-error { border-left: 2px solid var(--fail); }
+.input-table { border-collapse: collapse; font-size: var(--text-sm); width: 100%; }
+.input-table caption { text-align: left; color: var(--ivory-dim); padding-bottom: 4px; }
+.input-table th { font-weight: 500; text-align: left; vertical-align: top; color: var(--ivory-dim); padding: 4px 14px 4px 0; white-space: nowrap; }
+.input-table td { padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.input-table tr + tr { border-top: var(--hairline-soft); }
+
+.card-foot { flex: none; display: grid; gap: 8px; padding: 10px 18px 13px; border-top: var(--hairline-soft); background: rgb(7 13 19 / 0.32); }
+.answers { display: grid; gap: 4px; }
+.answer {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 33px; padding: 4px 11px 4px 7px; text-align: left; cursor: pointer;
+  border: 1px solid rgb(192 160 95 / 0.32); border-radius: var(--radius); background: var(--ink-800);
+}
+.answer:hover:not(:disabled) { background: var(--ink-700); border-color: var(--brass-300); }
+.answer:active:not(:disabled) { background: var(--ink-600); }
+.answer:disabled { opacity: 0.45; cursor: default; }
+.answer-label { font-weight: 700; flex: none; max-width: 100%; }
+.answer-detail { flex: 1; color: var(--ivory-dim); font-size: var(--text-sm); }
+.answer[data-tone='go'] { border-left: 3px solid var(--work); padding-left: 5px; }
+.answer[data-tone='stop'] { border-left: 3px solid var(--fail); padding-left: 5px; }
+.answer-tall { align-items: flex-start; padding-block: 6px; }
+.answer-tall .answer-label { display: block; line-height: 1.3; }
+.answer-description { display: block; color: var(--ivory-dim); font-size: var(--text-sm); line-height: 1.3; }
+.answer[data-chosen='true'] { border-color: var(--brass-200); background: var(--ink-700); }
+
+.reply { position: relative; display: flex; align-items: flex-end; gap: 8px; }
+.reply textarea { field-sizing: content; max-height: 140px; }
+.reply .btn { min-height: 32px; }
+.reply-key { position: absolute; right: 8px; bottom: 7px; pointer-events: none; }
+.reply :focus ~ .reply-key { display: none; }
+
+.card-links, .snooze-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: var(--text-sm); min-height: 24px; }
+.card-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--ivory-dim); cursor: pointer; }
+.card-link:hover { color: var(--ivory); }
+
+.question { display: grid; gap: 9px; }
+.question-tabs { display: flex; flex-wrap: wrap; gap: 3px; border-bottom: var(--hairline-soft); }
+.question-tab { display: flex; align-items: center; gap: 5px; padding: 3px 9px 5px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ivory-dim); font-size: var(--text-sm); cursor: pointer; }
+.question-tab[aria-current='true'] { color: var(--ivory); border-color: var(--brass-300); }
+.request-form, .commit-form { display: grid; gap: 10px; }
+
+/* ------------------------------------------------------ all clear */
+
+.all-clear { width: min(100%, 460px); padding: 0 26px 22px; display: grid; justify-items: center; gap: 12px; text-align: center; animation: rise 320ms var(--ease); }
+.all-clear h2 { font-size: 27px; color: var(--brass-200); letter-spacing: 0.16em; }
+.sunburst { width: 100%; height: 118px; margin-top: 5px; overflow: visible; }
+.sunburst line { stroke: var(--brass-400); stroke-dasharray: 130; animation: ray 700ms var(--ease) backwards; }
+@keyframes ray { from { stroke-dashoffset: 130; } }
+.clear-stats { display: flex; justify-content: center; gap: 0; width: 100%; }
+.clear-stats > div { flex: 1; padding: 2px 8px; }
+.clear-stats > div + div { border-left: 1px solid var(--brass-700); }
+.clear-stats dd { font-size: 22px; font-weight: 700; line-height: 1.15; }
+.clear-stats dt { font-size: var(--text-xs); color: var(--ivory-dim); }

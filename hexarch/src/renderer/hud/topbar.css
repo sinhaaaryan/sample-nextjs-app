@@ -1,0 +1,32 @@
+.top-bar {
+  position: absolute; inset: 0 0 auto; height: var(--bar); z-index: 50; display: flex; align-items: center; gap: 16px; padding: 0 10px 0 16px;
+  background: linear-gradient(180deg, var(--ink-850), var(--ink-900)); -webkit-app-region: drag;
+}
+/* Two hairlines with a gap, the way the panels are framed. */
+.top-bar::after {
+  content: ''; position: absolute; inset: auto 0 0; height: 4px; pointer-events: none;
+  background: linear-gradient(var(--brass-500), var(--brass-500)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--brass-700), var(--brass-700)) 0 100% / 100% 1px no-repeat;
+}
+.top-bar[data-mac] { padding-left: 88px; }
+.top-bar button { -webkit-app-region: no-drag; }
+
+.turn-number { font-size: 16px; color: var(--brass-200); white-space: nowrap; }
+.totals { display: flex; gap: 14px; font-size: var(--text-sm); }
+.total { white-space: nowrap; }
+.total + .total { padding-left: 14px; border-left: 1px solid var(--brass-700); }
+.total small { font-size: 12px; color: var(--ivory-dim); }
+.demo-tag { font-size: var(--text-xs); color: var(--ivory-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.engines { display: flex; gap: 2px; }
+.engine-health, .menu-btn {
+  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none;
+  color: var(--ivory-dim); font-size: var(--text-sm); white-space: nowrap; cursor: pointer;
+}
+.engine-health:hover, .menu-btn:hover { background: rgb(192 160 95 / 0.13); color: var(--ivory); }
+.engine-problem { color: #f0998a; }
+.menus { display: flex; gap: 1px; }
+.menu-btn[aria-pressed='true'] { color: var(--brass-200); background: rgb(192 160 95 / 0.17); }
+
+@media (max-width: 1240px) {
+  .engine-name { display: none; }
+}

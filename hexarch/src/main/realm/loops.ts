@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Loop, LoopKind, LoopSnooze, LoopWeight, Todo, TurnOutcome } from '@shared/types'
 
 export type Resolution = NonNullable<Loop['resolution']>
-export type LoopDraft = Pick<Loop, 'key' | 'kind' | 'cityId' | 'title' | 'detail'> & Partial<Pick<Loop, 'unitId' | 'requestId'>>
+export type LoopDraft = Pick<Loop, 'key' | 'kind' | 'cityId' | 'title' | 'detail'> & Partial<Pick<Loop, 'unitId' | 'requestId' | 'weight'>>
 
 const WEIGHTS: Record<LoopKind, LoopWeight> = {
   permission: 'blocking',
@@ -101,9 +101,9 @@ export class LoopBook {
       return next
     }
     const loop: Loop = {
+      weight: weightOf(draft.kind),
       ...draft,
       id: randomUUID(),
-      weight: weightOf(draft.kind),
       openedAt: this.hooks.now(),
       openedTurn: this.hooks.turn(),
       state: 'open',

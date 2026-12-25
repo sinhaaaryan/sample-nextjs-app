@@ -1,0 +1,14 @@
+.voice-strip {
+  position: absolute; bottom: var(--gap); left: calc(var(--dock) + 2 * var(--gap)); right: calc(var(--right) + 2 * var(--gap)); z-index: 65; display: flex; align-items: center; gap: 12px;
+  max-width: 760px; min-height: 54px; margin-inline: auto; padding: 7px 12px 7px 16px; background: var(--ink-850);
+  border: 1px solid var(--brass-400); border-radius: 5px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.6); animation: fade 140ms;
+}
+.voice-level { display: flex; align-items: center; gap: 3px; height: 30px; }
+.voice-level i { width: 3px; height: 100%; background: var(--work); border-radius: 2px; transition: transform 70ms linear; }
+.voice-heard { color: var(--ivory-dim); font-size: var(--text-sm); line-height: 1.25; }
+.voice-say { font-weight: 700; line-height: 1.3; }
+.voice-error { color: #f3b3a8; }
+.countdown { position: relative; display: grid; place-items: center; flex: none; }
+.countdown > span { position: absolute; font-size: 13px; font-weight: 700; }
+/* An answer leaves the command bar free for the next question. */
+.voice-strip[data-above] { bottom: calc(var(--gap) + 62px); }

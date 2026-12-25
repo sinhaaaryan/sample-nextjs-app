@@ -21,7 +21,7 @@ describe('a standing request', () => {
   it('outlives its turn as the one thing to look at', async () => {
     const { bench, id, session, answer } = await withOffer()
     await pause(LULL)
-    expect(bench.loops()).toMatchObject([{ kind: 'plan', weight: 'blocking', state: 'open', title: 'Ada has a plan ready: Rewrite the parser' }])
+    expect(bench.loops()).toMatchObject([{ kind: 'plan', weight: 'attention', state: 'open', title: 'Ada has a plan ready: Rewrite the parser' }])
     expect(bench.unit(id)).toMatchObject({ status: 'waiting', requests: [{ standing: true }] })
     expect(await bench.fails({ type: 'turn.end' })).toMatch(/1 loop/)
     session.onRespond = (requestId) => {
@@ -44,7 +44,7 @@ describe('a standing request', () => {
     await bench.order(id, 'x')
     await until(() => session.running)
     session.end('error', 'boom')
-    expect(bench.kinds()).toEqual(['plan', 'error'])
+    expect(bench.kinds()).toEqual(['error', 'plan'])
     await bench.order(id, 'x')
     await until(() => session.running)
     session.emit({ type: 'todos', todos: [{ id: '1', text: 'Step', status: 'pending' }] })
@@ -70,7 +70,7 @@ describe('a standing request', () => {
     session.finish('Background job done.')
     expect(bench.kinds()).toEqual(['reply', 'report'])
     session.offer()
-    expect(bench.kinds()).toEqual(['plan', 'reply'])
+    expect(bench.kinds()).toEqual(['reply', 'plan'])
     expect((await bench.closedLoops()).at(-1)).toMatchObject({ kind: 'report', resolution: { how: 'resolved', by: 'agent' } })
   })
 
@@ -80,7 +80,7 @@ describe('a standing request', () => {
     session.finish('Done.')
     bench.clock += 60_000
     session.offer()
-    expect(bench.kinds()).toEqual(['plan', 'report'])
+    expect(bench.kinds()).toEqual(['report', 'plan'])
   })
 
   it('gives the report back when the engine withdraws the request and nothing follows', async () => {

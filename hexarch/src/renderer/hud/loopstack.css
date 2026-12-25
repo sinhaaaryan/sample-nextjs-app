@@ -1,0 +1,27 @@
+.loop-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; pointer-events: none !important; }
+.loop-stack > * { pointer-events: auto; }
+.loop-stack ol { min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; scrollbar-width: none; padding: 2px; margin: -2px; }
+
+.loop-row {
+  position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; padding: 4px 8px 4px 6px; text-align: left; cursor: pointer;
+  border: 1px solid rgb(192 160 95 / 0.3); border-radius: 21px 3px 3px 21px; background: rgb(12 21 30 / 0.93); box-shadow: 0 3px 10px rgb(0 0 0 / 0.35);
+  transition: background 120ms, transform 140ms var(--ease); animation: arrive 260ms var(--ease);
+}
+.loop-row:hover { background: var(--ink-700); }
+.loop-row[aria-current='true'] { background: var(--ink-700); border-color: var(--brass-200); transform: translateX(-7px); }
+@keyframes arrive { from { opacity: 0; transform: translateX(40px); } }
+
+.loop-badge { display: grid; place-items: center; flex: none; clip-path: polygon(50% 0, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%); color: #10161c; background: var(--chore); }
+.loop-badge[data-weight='blocking'] { background: var(--needs); }
+.loop-badge[data-weight='attention'] { background: var(--look); }
+
+.loop-text { flex: 1; min-width: 0; display: grid; line-height: 1.22; }
+.loop-headline { font-size: 14px; font-weight: 700; }
+.loop-title { font-size: 12.5px; color: var(--ivory-dim); }
+.loop-age { font-size: 12px; color: var(--ivory-dim); align-self: flex-start; padding-top: 2px; }
+.loop-row[data-weight='housekeeping'] .loop-headline { font-weight: 500; color: var(--ivory-dim); }
+
+.snoozed { font-size: var(--text-sm); background: rgb(12 21 30 / 0.93); border: var(--hairline-soft); border-radius: var(--radius); }
+.snoozed-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 9px; border: 0; background: none; color: var(--ivory-dim); cursor: pointer; }
+.snoozed-toggle:hover { color: var(--ivory); }
+.snoozed ul { max-height: 130px; overflow: auto; padding: 0 9px 6px; display: grid; gap: 3px; }

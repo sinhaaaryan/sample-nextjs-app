@@ -47,3 +47,34 @@
   --radius: 3px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
+
+:root {
+  /* Fill of the turn button when nothing needs you; deliberately not brass, which reads as amber. */
+  --clear: #2f8f86;
+
+  --text-xs: 12px;
+  --text-sm: 13.5px;
+  --text-md: 15px;
+  --text-lg: 17px;
+
+  --gap: 12px;
+  --bar: 42px;
+  --left: 372px;
+  --right: 236px;
+
+  /*
+   * Panel frame: a chamfered hairline with a second one inside it and brighter corners. A nine-slice
+   * image, so corners stay crisp at any size.
+   */
+  --frame: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72' width='72' height='72' fill='none'%3E%3Cpath d='M10 .5H62L71.5 10V62L62 71.5H10L.5 62V10Z' stroke='%23c0a05f' stroke-opacity='.55'/%3E%3Cpath d='M22 4.5H50M67.5 22V50M50 67.5H22M4.5 50V22' stroke='%23c0a05f' stroke-opacity='.16'/%3E%3Cpath d='M4.5 22V12L12 4.5H22M50 4.5H60L67.5 12V22M67.5 50V60L60 67.5H50M22 67.5H12L4.5 60V50' stroke='%23dcc084' stroke-opacity='.8'/%3E%3C/svg%3E");
+  --chamfer: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+  --chamfer-small: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+}
+
+@media (min-width: 1280px) {
+  :root { --left: 412px; --right: 252px; }
+}
+
+@media (min-width: 1800px) {
+  :root { --left: 480px; --right: 296px; --gap: 16px; }
+}

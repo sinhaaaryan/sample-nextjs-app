@@ -1,0 +1,23 @@
+.diff-list { display: grid; gap: 8px; min-width: 0; }
+.diff-file { min-width: 0; border: var(--hairline-soft); border-radius: var(--radius); background: var(--ink-950); overflow: hidden; }
+.diff-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 5px 9px 5px 6px; border: 0; background: var(--ink-850); cursor: pointer; text-align: left; }
+.diff-head:hover { background: var(--ink-800); }
+.diff-head:focus-visible { outline-offset: -2px; }
+/* Shortens at the front, where paths repeat. */
+.diff-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.diff-status { font-size: var(--text-xs); }
+.diff-stat { font: 11.5px var(--font-mono); white-space: nowrap; }
+.chev { display: inline-grid; color: var(--brass-400); transition: transform 120ms var(--ease); }
+.chev.open { transform: rotate(90deg); }
+.diff-body { overflow-x: auto; padding: 3px 0; font: 11.5px/1.55 var(--font-mono); tab-size: 2; }
+.diff-lines { display: grid; min-width: max-content; }
+.diff-line { display: flex; white-space: pre; padding-right: 12px; }
+.diff-line.add { background: rgb(88 184 154 / 0.15); }
+.diff-line.del { background: rgb(224 96 76 / 0.15); }
+.diff-line.hunk { color: var(--ivory-faint); background: rgb(143 184 214 / 0.07); }
+.diff-no { width: 42px; flex: none; padding-right: 8px; text-align: right; color: var(--ivory-faint); user-select: none; }
+.diff-sign { width: 14px; flex: none; user-select: none; }
+.add .diff-sign { color: var(--work); }
+.del .diff-sign { color: var(--fail); }
+.diff-none { padding: 6px 12px; color: var(--ivory-faint); }
+.diff-more { display: block; margin: 6px 12px; font-family: var(--font-body); font-size: var(--text-sm); }

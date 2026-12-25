@@ -1,0 +1,6 @@
+.first-run { position: absolute; inset: 0; margin: auto; width: min(560px, calc(100% - 32px)); height: fit-content; max-height: calc(100% - 32px); overflow: auto; padding: 34px 38px 28px; display: grid; justify-items: center; gap: 17px; text-align: center; animation: rise 400ms var(--ease); }
+.first-run h1 { font-size: 38px; letter-spacing: 0.3em; margin-right: -0.3em; color: var(--brass-200); }
+.first-lead { font-size: 18px; line-height: 1.4; text-wrap: balance; }
+.first-run .rule { width: 100%; }
+.first-engines { width: 100%; gap: 8px; }
+.first-go { min-height: 42px; padding: 8px 26px; font-size: 17px; }

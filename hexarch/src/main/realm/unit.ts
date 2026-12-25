@@ -820,6 +820,8 @@ export class UnitActor {
     host.loops.open({
       key: loopKey.request(unit.id, request.id), kind: request.kind, cityId: unit.cityId, unitId: unit.id, requestId: request.id,
       ...describeRequest(unit, request),
+      // Nobody is stopped by a standing request.
+      ...(request.standing ? { weight: 'attention' } : {}),
     })
     const { reported } = this
     if (request.standing && reported && !this.busy && host.now() - reported.at <= JUST_AFTER) {

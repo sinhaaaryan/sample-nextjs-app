@@ -1,0 +1,17 @@
+.screen-backdrop {
+  position: absolute; inset: var(--bar) 0 0; z-index: 40; display: grid; place-items: center; padding: 16px;
+  background: rgb(4 8 12 / 0.55); animation: fade 140ms var(--ease);
+}
+.screen { display: flex; flex-direction: column; width: 100%; max-height: 100%; min-height: 0; animation: rise 180ms var(--ease); }
+.screen:focus { outline: none; }
+.screen-small { max-width: 480px; }
+.screen-medium { max-width: 760px; }
+.screen-large { max-width: 1120px; height: 100%; max-height: min(100%, 900px); }
+.screen-wide { max-width: 1060px; }
+.screen-full { max-width: 1500px; height: 100%; }
+
+.screen-head { display: flex; align-items: center; gap: 12px; padding: 14px 14px 10px 22px; }
+.screen-head h2 { font-size: 19px; color: var(--brass-200); white-space: nowrap; }
+.screen-subtitle { color: var(--ivory-dim); font-size: var(--text-sm); }
+.screen-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 22px 20px; }
+.screen-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 22px 16px; border-top: var(--hairline-soft); }

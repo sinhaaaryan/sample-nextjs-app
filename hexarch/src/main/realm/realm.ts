@@ -641,8 +641,8 @@ export class Realm {
   }
 
   private closeByHand(loop: Loop, note?: string): CommandData {
-    if (loop.weight === 'blocking') {
-      this.actor(loop.unitId ?? '').dismiss(loop.requestId ?? '', note)
+    if (loop.requestId) {
+      this.actor(loop.unitId ?? '').dismiss(loop.requestId, note)
       return {}
     }
     if (loop.kind === 'changes') {
@@ -934,7 +934,7 @@ export class Realm {
     unit.escorts = unit.escorts.map((escort) => (escort.status === 'working' ? { ...escort, status: 'stopped' } : escort))
     this.enlist(stored)
 
-    this.loops.close((loop) => loop.unitId === unit.id && (loop.weight === 'blocking' || loop.kind === 'stalled'), {
+    this.loops.close((loop) => loop.unitId === unit.id && (loop.requestId !== undefined || loop.kind === 'stalled'), {
       how: 'resolved', by: 'agent', note: 'Hexarch was closed',
     })
     if (!stored.busy && requests.length === 0) return false

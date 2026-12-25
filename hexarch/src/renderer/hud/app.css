@@ -1,0 +1,34 @@
+.app { position: relative; height: 100%; overflow: hidden; }
+.app > canvas, .app > .world-canvas { position: absolute; inset: 0; }
+
+.splash { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; -webkit-app-region: drag; }
+.splash h1 { font-size: 34px; letter-spacing: 0.3em; color: var(--brass-200); }
+
+/* Three columns over the map. Only the panels themselves catch the mouse. */
+.hud { position: absolute; inset: var(--bar) 0 0; pointer-events: none; z-index: 10; }
+.hud > * { pointer-events: auto; }
+.col-left, .col-center, .col-right { position: absolute; display: flex; pointer-events: none; }
+.col-left > *, .col-center > *, .col-right > * { pointer-events: auto; }
+.col-left { flex-direction: column; justify-content: flex-end; gap: var(--gap); left: var(--gap); top: var(--gap); bottom: var(--gap); width: var(--dock); }
+.col-right { flex-direction: column; gap: 8px; right: var(--gap); top: var(--gap); bottom: var(--gap); width: var(--right); }
+/* Cards stand on their feet: the answers stay in one place however long the question is. */
+.col-center {
+  left: calc(var(--dock) + 2 * var(--gap)); right: calc(var(--right) + 2 * var(--gap)); top: var(--gap); bottom: calc(var(--gap) * 2 + 54px);
+  align-items: flex-end; justify-content: flex-end;
+}
+
+.map-corner { padding: 8px; flex: none; }
+.map-corner > :first-child { display: block; }
+.map-tools { position: absolute; right: 9px; bottom: 9px; display: flex; background: rgb(7 13 19 / 0.75); border-radius: var(--radius); }
+.map-tools .icon-btn { width: 24px; height: 24px; }
+.minus { width: 10px; height: 1.5px; background: currentColor; }
+
+.turn-banner {
+  position: absolute; inset: 0; z-index: 70; display: grid; place-items: center; pointer-events: none;
+  font-size: clamp(40px, 6vw, 84px); letter-spacing: 0.28em; color: var(--brass-200); animation: banner 2.2s var(--ease) both;
+}
+.turn-banner span { padding: 0.35em 1.6em 0.2em 1.9em; background: linear-gradient(90deg, transparent, rgb(7 13 19 / 0.88) 22%, rgb(7 13 19 / 0.88) 78%, transparent); border-block: 1px solid transparent; border-image: linear-gradient(90deg, transparent, var(--brass-400) 30%, var(--brass-400) 70%, transparent) 1; }
+@keyframes banner { 0% { opacity: 0; transform: scaleX(1.08); } 14%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .turn-banner { animation: none !important; }
+}
