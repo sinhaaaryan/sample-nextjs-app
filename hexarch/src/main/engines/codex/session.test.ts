@@ -1,0 +1,141 @@
+import type { EngineEvent } from '@shared/engine'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BaseFeatures, FeatureSource } from './features'
+import { RpcError } from './rpc'
+import type { CodexServer, ThreadHandler } from './server'
+import { CodexSession } from './session'
+
+/** Orders of events that the real server only produces now and then. */
+class FakeServer {
+  handler!: ThreadHandler
+  answers: Record<string, (params: Record<string, unknown>) => unknown> = {}
+  sent: string[] = []
+  refused: unknown[] = []
+
+  async request(method: string, params: Record<string, unknown>) {
+    this.sent.push(method)
+    if (method === 'thread/start') return { thread: { id: 't' }, model: 'm' }
+    return this.answers[method]?.(params) ?? {}
+  }
+  supports = async () => true
+  attach = (_id: string, handler: ThreadHandler) => void (this.handler = handler)
+  detach = () => {}
+  respond = () => {}
+  respondError = (id: unknown) => void this.refused.push(id)
+
+  tell(method: string, params: object) {
+    this.handler.onNotification(method, { threadId: 't', ...params }, 't')
+  }
+  started = (id: string) => this.tell('turn/started', { turn: { id } })
+  completed = (id: string, status = 'completed') => this.tell('turn/completed', { turn: { id, status } })
+}
+
+const base: BaseFeatures = { config: {}, models: [], skills: [], limits: [], stances: { planMode: true, autoReview: true } }
+
+describe('turns', () => {
+  let server: FakeServer
+  let events: EngineEvent[]
+  let session: CodexSession
+  const turns = () => events.flatMap((event) => (event.type === 'turn-started' ? ['start'] : event.type === 'turn-ended' ? [event.outcome] : event.type === 'closed' ? ['closed'] : []))
+  const order = (text = 'go') => session.send({ id: 'o', text })
+
+  beforeEach(async () => {
+    server = new FakeServer()
+    events = []
+    const source = { base: async () => base, limitsKey: '[]' } as unknown as FeatureSource
+    session = await CodexSession.open(server as unknown as CodexServer, source, { unitId: 'u', cwd: '/repo', config: { stance: 'edits' } }, (event) => events.push(event))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('counts a turn once that is over before its request is answered', async () => {
+    server.answers['turn/start'] = () => {
+      server.started('1')
+      server.completed('1')
+      return { turn: { id: '1' } }
+    }
+    await order()
+    expect(turns()).toEqual(['start', 'completed'])
+  })
+
+  it('accepts a review whose start and end carry different ids', async () => {
+    server.answers['review/start'] = () => ({ turn: { id: 'x' } })
+    await order('/review')
+    server.started('y')
+    server.completed('x')
+    server.completed('y')
+    expect(turns()).toEqual(['start', 'completed'])
+  })
+
+  it('starts a new turn when the one to steer has just ended', async () => {
+    let next = 1
+    server.answers['turn/start'] = () => ({ turn: { id: String(next++) } })
+    server.answers['turn/steer'] = () => {
+      setTimeout(() => server.completed('1'))
+      throw new RpcError(-32600, 'no active turn to steer')
+    }
+    await order()
+    await order('more')
+    expect(turns()).toEqual(['start', 'completed', 'start'])
+    server.completed('2')
+    expect(turns()).toEqual(['start', 'completed', 'start', 'completed'])
+  })
+
+  it('rejects an order the running turn cannot take', async () => {
+    server.answers['turn/start'] = () => ({ turn: { id: '1' } })
+    server.answers['turn/steer'] = () => {
+      throw new RpcError(-32600, 'active turn is not steerable')
+    }
+    await order()
+    await expect(order('more')).rejects.toThrow('cannot take a message')
+    expect(turns()).toEqual(['start'])
+  })
+
+  it('ends an interrupted turn itself when Codex does not, and ignores a late end', async () => {
+    let next = 1
+    server.answers['turn/start'] = () => ({ turn: { id: String(next++) } })
+    await order()
+    vi.useFakeTimers()
+    const stopped = session.interrupt()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await stopped
+    vi.useRealTimers()
+    expect(turns()).toEqual(['start', 'interrupted'])
+    await order()
+    server.completed('1', 'interrupted')
+    expect(turns()).toEqual(['start', 'interrupted', 'start'])
+  })
+
+  it('leaves nothing open when the server dies', async () => {
+    server.answers['turn/start'] = () => ({ turn: { id: '1' } })
+    await order()
+    server.tell('item/agentMessage/delta', { itemId: 'm', delta: 'Hal' })
+    server.handler.onRequest(7, 'item/commandExecution/requestApproval', { threadId: 't', itemId: 'c', command: 'ls' }, 't')
+    server.handler.onDied(new Error('gone'))
+    server.completed('1')
+    expect(turns()).toEqual(['start', 'error', 'closed'])
+    expect(events.filter((event) => event.type === 'request' || event.type === 'request-resolved').map((event) => event.type)).toEqual(['request', 'request-resolved'])
+    expect(events.at(-1)).toEqual({ type: 'closed', error: 'gone' })
+    await expect(order()).rejects.toThrow('closed')
+  })
+
+  it('refuses requests it cannot present', () => {
+    server.handler.onRequest(8, 'item/tool/call', { threadId: 't' }, 't')
+    expect(server.refused).toEqual([8])
+    expect(events.some((event) => event.type === 'request')).toBe(false)
+  })
+
+  it('waits for a turn that is being started before it interrupts', async () => {
+    let release = () => {}
+    const started = new Promise<void>((resolve) => (release = resolve))
+    server.answers['turn/start'] = async () => {
+      await started
+      return { turn: { id: '1' } }
+    }
+    server.answers['turn/interrupt'] = () => server.completed('1', 'interrupted')
+    const sent = order()
+    const stopped = session.interrupt()
+    release()
+    await Promise.all([sent, stopped])
+    expect(turns()).toEqual(['start', 'interrupted'])
+  })
+})

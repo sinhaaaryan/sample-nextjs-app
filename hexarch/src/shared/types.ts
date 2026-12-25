@@ -23,7 +23,7 @@ export interface Hex {
 /**
  * plan   read-only, proposes a plan
  * ask    asks before edits and commands
- * edits  edits files freely inside the project, asks before other commands
+ * edits  edits files freely inside the project; other commands ask, or run confined to the engine's sandbox
  * auto   engine's own reviewer decides what needs asking
  * full   never asks (no sandbox)
  */
@@ -184,6 +184,11 @@ interface RequestBase {
   createdAt: number
   /** Set when a subagent is asking. */
   escortId?: string
+  /**
+   * The agent is not held up by this and it stays open when the turn ends, like "implement this plan?".
+   * A new order goes ahead and replaces it; the engine then reports it as resolved.
+   */
+  standing?: boolean
 }
 
 export type PendingRequest =
@@ -346,8 +351,11 @@ export type ActionIcon =
 export interface ActionArg {
   name: string
   label: string
-  /** 'checkpoint' offers the unit's earlier user messages; its value is a transcript item id. */
-  type: 'text' | 'longtext' | 'select' | 'boolean' | 'checkpoint'
+  /**
+   * 'checkpoint' offers the unit's earlier user messages; its value is a transcript item id.
+   * 'secret' is masked, and never logged or stored.
+   */
+  type: 'text' | 'longtext' | 'secret' | 'select' | 'boolean' | 'checkpoint'
   options?: { value: string; label: string }[]
   required?: boolean
   placeholder?: string

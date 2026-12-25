@@ -80,6 +80,7 @@ export type EngineSink = (event: EngineEvent) => void
  * - Do not emit `user` items for orders passed to send(); the realm records those.
  * - Every turn that starts ends with exactly one 'turn-ended', also after interrupt, error or crash.
  * - Every request is followed by 'request-resolved' once it is answered, cancelled or superseded.
+ *   Requests end with their turn unless they are `standing`; announce a standing one before 'turn-ended'.
  * - Item ids are stable: a tool's running and finished states are upserts of the same id.
  * - Do not emit live 'turn-end' items; the realm writes them from 'turn-ended' and the turn's usage.
  * - send() counts as accepted when it resolves or 'turn-started' arrives, whichever is first. A steer that
