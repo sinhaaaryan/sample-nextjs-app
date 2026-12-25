@@ -8,7 +8,7 @@ const terminals = new Terminals({
   data: (id, data) => output.set(id, (output.get(id) ?? '') + data),
   exit: (id, code) => exits.set(id, code),
 })
-const sh = (script: string) => terminals.open({ file: '/bin/sh', args: ['-c', script], env, cwd: '/tmp' }, 80, 24)
+const sh = (script: string, gone?: () => void) => terminals.open({ file: '/bin/sh', args: ['-c', script], env, cwd: '/tmp' }, 80, 24, gone)
 
 async function until(check: () => unknown): Promise<void> {
   for (let i = 0; i < 300 && !check(); i++) await new Promise((r) => setTimeout(r, 10))
@@ -34,6 +34,18 @@ it('round-trips input and size', async () => {
   terminals.write(id, 'hello\r')
   await until(() => output.get(id)?.includes('40 100'))
   expect(output.get(id)).toContain('got hello')
+})
+
+it('says when the process is gone, whether it ended or was closed', async () => {
+  let gone = 0
+  sh('exit 0', () => gone++)
+  await until(() => gone === 1)
+  const id = sh("trap 'sleep 0.2; exit' HUP; echo ready; while :; do sleep 0.05; done", () => gone++)
+  terminals.attach(id)
+  await until(() => output.get(id)?.includes('ready'))
+  terminals.close(id)
+  expect(gone).toBe(1)
+  await until(() => gone === 2)
 })
 
 it('dispose kills even what ignores SIGHUP', async () => {

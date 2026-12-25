@@ -20,6 +20,9 @@ const WEIGHTS: Record<LoopKind, LoopWeight> = {
 /** What new orders to a unit settle. Requests need an answer, and changes need a commit. */
 export const SETTLED_BY_ORDERS: readonly LoopKind[] = ['error', 'unfinished', 'reply', 'report', 'stalled']
 
+/** What keeps a unit's queue back until the user has said something about it. */
+export const HOLDS_QUEUE: readonly LoopKind[] = ['error', 'unfinished', 'reply']
+
 export const weightOf = (kind: LoopKind): LoopWeight => WEIGHTS[kind]
 
 export const loopKey = {

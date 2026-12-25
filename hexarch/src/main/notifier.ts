@@ -1,4 +1,4 @@
-import type { Loop, RealmSnapshot } from '@shared/types'
+import type { Loop, RealmSnapshot, Unit } from '@shared/types'
 import { excerpt } from '@shared/util'
 
 export interface Notice {
@@ -84,6 +84,10 @@ export class Notifier {
     this.#deps.show({ title: `${loops.length} open loops`, body: lines.join('\n'), target })
   }
 }
+
+/** Units that would lose something if their engines were stopped now. */
+export const unitsAtWork = (snapshot: RealmSnapshot): Unit[] =>
+  snapshot.units.filter(({ status, escorts }) => ['starting', 'working', 'waiting'].includes(status) || escorts.some((escort) => escort.status === 'working'))
 
 export const blockingCount = (snapshot: RealmSnapshot): number =>
   snapshot.loops.filter((loop) => loop.state === 'open' && loop.weight === 'blocking').length

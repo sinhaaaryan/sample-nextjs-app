@@ -1,5 +1,5 @@
 import type { GitState, PendingRequest, RequestResponse, ToolKind, Todo, TranscriptItem, Unit } from '@shared/types'
-import { excerpt } from '@shared/util'
+import { excerpt, reveal } from '@shared/util'
 
 /** The words of a loop. They appear in notifications and are read aloud, so they name names. */
 export interface Wording {
@@ -8,6 +8,10 @@ export interface Wording {
 }
 
 const DETAIL = 400
+const VERBATIM = 1000
+
+/** For words the user acts on: what they quote has to be what is there. */
+const exact = ({ title, detail }: Wording): Wording => ({ title: reveal(title), detail: reveal(detail) })
 
 /** Markdown reduced to one flowing, speakable text. */
 export function plain(markdown: string, max = DETAIL): string {
@@ -29,6 +33,8 @@ export function plain(markdown: string, max = DETAIL): string {
 }
 
 const join = (...parts: (string | false | undefined)[]): string => parts.filter(Boolean).join(' ')
+const clip = (text: string): string => (text.length <= VERBATIM ? text : `${text.slice(0, VERBATIM)}…`)
+const sentence = (text: string): string => `${text.trim().replace(/[.\s]+$/, '')}.`
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 const list = (items: readonly string[], shown = 3): string =>
   items.length <= shown ? items.join(', ') : `${items.slice(0, shown).join(', ')} and ${items.length - shown} more`
@@ -51,7 +57,7 @@ function wish({ tool, title }: Permission): string {
   const diffs = tool.diffs ?? []
   if (diffs.length > 0) {
     const verb = diffs.every((d) => d.status === 'added') ? 'create' : diffs.every((d) => d.status === 'deleted') ? 'delete' : 'edit'
-    return `${verb} ${diffs.length === 1 ? diffs[0]!.path : count(diffs.length, 'file')}`
+    return `${verb} ${diffs.length === 1 ? excerpt(diffs[0]!.path, 200) : count(diffs.length, 'file')}`
   }
   if (tool.kind === 'mcp' || tool.kind === 'other') return `use ${tool.name}`
   return title.trim() ? `${VERBS[tool.kind]}: ${excerpt(title, 70)}` : VERBS[tool.kind]
@@ -59,13 +65,15 @@ function wish({ tool, title }: Permission): string {
 
 /** What a unit is waiting for, as in "waiting for ...". */
 export function describeWait(request: PendingRequest): string {
-  if (request.kind === 'permission') return `your approval to ${wish(request)}`
+  if (request.kind === 'permission') return reveal(`your approval to ${wish(request)}`)
   if (request.kind === 'plan') return 'your verdict on its plan'
-  if (request.kind === 'question') return `your answer to "${excerpt(request.questions[0]?.text ?? request.title, 100)}"`
-  return `your input: ${excerpt(request.title, 80)}`
+  if (request.kind === 'question') return reveal(`your answer to "${excerpt(request.questions[0]?.text ?? request.title, 100)}"`)
+  return reveal(`your input: ${excerpt(request.title, 80)}`)
 }
 
-export function describeRequest(unit: Unit, request: PendingRequest): Wording {
+export const describeRequest = (unit: Unit, request: PendingRequest): Wording => exact(wordRequest(unit, request))
+
+function wordRequest(unit: Unit, request: PendingRequest): Wording {
   const escort = request.escortId ? unit.escorts.find((e) => e.id === request.escortId) : undefined
   const who = request.escortId ? `${unit.name}'s helper${escort ? ` ${escort.name}` : ''}` : unit.name
 
@@ -76,8 +84,9 @@ export function describeRequest(unit: Unit, request: PendingRequest): Wording {
       const shortened = tool.command && excerpt(tool.command, 70) !== tool.command.trim()
       const lines = diffs.reduce((n, d) => ({ plus: n.plus + d.insertions, minus: n.minus + d.deletions }), { plus: 0, minus: 0 })
       const detail = join(
+        ...(tool.warnings ?? []).map(sentence),
         request.reason && plain(request.reason),
-        shortened && `Full command: ${tool.command!.trim().slice(0, 1000)}`,
+        shortened && `Full command: ${clip(tool.command!.trim())}`,
         diffs.length > 1 && `Files: ${list(diffs.map((d) => d.path))}.`,
         diffs.length > 0 && `${count(lines.plus, 'line')} added, ${lines.minus} removed.`,
         tool.cwd && tool.cwd !== unit.cwd && `In ${tool.cwd}.`,
@@ -133,6 +142,14 @@ export function describeAnswer(request: PendingRequest, response: RequestRespons
   }
 }
 
+/** The engine let go of the request and then failed at what the answer asked for. */
+export function describeLostAnswer(unit: Unit, request: PendingRequest, answer: string, error: string): Wording {
+  return exact({
+    title: `${unit.name} did not get your answer: ${excerpt(error, 100)}`,
+    detail: `It was waiting for ${describeWait(request)}. You answered: "${clip(answer)}". Tell it with your next order.`,
+  })
+}
+
 export interface EndingFacts {
   error?: string
   ask?: string
@@ -160,19 +177,19 @@ export function describeEnding(kind: 'error' | 'unfinished' | 'reply' | 'report'
     case 'unfinished': {
       const open = unit.todos.filter((t) => t.status !== 'done')
       if (open.length === 0) {
-        return { title: `${name} was cut off before finishing${unit.objective && `: ${excerpt(unit.objective, 70)}`}`, detail: closing || about || 'The turn was interrupted, though not from here.' }
+        return { title: `${name} was cut off before finishing${unit.objective && `: ${excerpt(unit.objective, 70)}`}`, detail: join(closing || about || 'The turn was interrupted, though not from here.', heldNote(facts.held)) }
       }
       return {
         title: `${name} stopped with ${open.length} of ${count(unit.todos.length, 'step')} open`,
-        detail: join(`Next: ${list(nextSteps(open), 3)}.`, closing && `Last message: ${closing}`),
+        detail: join(`Next: ${list(nextSteps(open), 3)}.`, closing && `Last message: ${closing}`, heldNote(facts.held)),
       }
     }
     case 'reply':
-      return { title: `${name} asks: ${facts.ask ?? excerpt(closing, 140)}`, detail: closing }
+      return exact({ title: `${name} asks: ${facts.ask ?? excerpt(closing, 140)}`, detail: join(closing, heldNote(facts.held)) })
     case 'report':
       return {
         title: `${name} finished${unit.objective && `: ${excerpt(unit.objective, 80)}`}`,
-        detail: closing || 'It ended without a closing message.',
+        detail: join(closing || 'It ended without a closing message.', heldNote(facts.held)),
       }
   }
 }
@@ -184,15 +201,15 @@ export function describeStall(unit: Unit, now: number, lastSign: number, last: T
   const title = `${unit.name} has been quiet for ${duration(now - lastSign)}`
   if (last?.type === 'tool' && last.status === 'running') {
     const what = last.kind === 'command' ? `running \`${excerpt(last.title, 100)}\`` : `busy with ${last.name}: ${excerpt(last.title, 100)}`
-    return { title, detail: `It is still ${what}, started ${duration(now - last.at)} ago. That may simply take long; interrupt it if it looks stuck.` }
+    return exact({ title, detail: `It is still ${what}, started ${duration(now - last.at)} ago. That may simply take long; interrupt it if it looks stuck.` })
   }
   const doing = unit.activity || (last?.type === 'tool' ? `${last.name} ${excerpt(last.title, 100)}` : '')
-  return { title, detail: join(doing ? `Last seen: ${doing.replace(/[.…]+$/, '')}.` : 'It has not shown any activity since your order.', unit.objective && `Working on: ${unit.objective}`) }
+  return exact({ title, detail: join(doing ? `Last seen: ${doing.replace(/[.…]+$/, '')}.` : 'It has not shown any activity since your order.', unit.objective && `Working on: ${unit.objective}`) })
 }
 
 export function describeChanges(where: { city: string; unit?: string }, git: GitState, files: readonly string[]): Wording {
-  return {
+  return exact({
     title: where.unit ? `${where.unit} left uncommitted changes in its worktree` : `Uncommitted changes in ${where.city}`,
     detail: `${count(git.changedFiles, 'file')} changed on ${git.branch} (+${git.insertions} −${git.deletions}): ${list(files)}.`,
-  }
+  })
 }

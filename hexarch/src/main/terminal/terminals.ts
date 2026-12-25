@@ -38,7 +38,8 @@ export class Terminals {
     this.#events = events
   }
 
-  open(command: TerminalCommand, cols: number, rows: number): string {
+  /** `gone` is called once no process is left, whoever ended it, which is later than the terminal's own closing. */
+  open(command: TerminalCommand, cols: number, rows: number, gone?: () => void): string {
     if (this.#terminals.size >= MAX_TERMINALS) throw new Error('Too many terminals are open. Close one first.')
     const child = pty.spawn(command.file, command.args, {
       name: 'xterm-256color',
@@ -59,6 +60,7 @@ export class Terminals {
       this.#alive.delete(child)
       terminal.exitCode = exitCode
       this.#schedule(id, terminal)
+      gone?.()
     })
     return id
   }

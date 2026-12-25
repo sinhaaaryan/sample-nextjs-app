@@ -47,7 +47,7 @@ export const askRename = (unit: Unit): void =>
 export const askDisband = (units: Unit[]): void =>
   ask({
     title: units.length === 1 ? `Disband ${units[0]!.name}?` : `Disband ${plural(units.length, 'unit')}?`,
-    body: 'They leave the map and stop working. Conversations stay on disk and can be taken up again from the city screen. Worktrees with uncommitted changes are kept.',
+    body: 'They leave the map and stop working. Conversations stay on disk and can be taken up again from the city screen. Worktrees are kept when they hold uncommitted changes, unmerged commits or ignored files such as .env.',
     confirm: 'Disband',
     danger: true,
     onConfirm: () => { for (const u of units) void dispatch({ type: 'unit.disband', unitId: u.id }) },

@@ -104,10 +104,16 @@ export function registerIpc({ window, realm, terminals, env, devUrl, log }: IpcD
     const unit = current.snapshot().units.find((candidate) => candidate.id === target.unitId)
     if (!unit) throw new Error('That unit no longer exists.')
     const command = target.kind === 'engine' ? await current.terminalCommand(unit.id) : loginShell(unit.cwd, await env())
-    if (!(await access(command.cwd).then(() => true, () => false))) throw new Error(`The directory is gone: ${command.cwd}`)
-    // The page that asked may have been reloaded meanwhile, and nobody would ever close this terminal.
-    if (window.pageId !== page) throw new Error('The window was reloaded.')
-    return { terminalId: terminals.open(command, target.cols, target.rows) }
+    const gone = (): void => { if (target.kind === 'engine') current.terminalClosed(unit.id) }
+    try {
+      if (!(await access(command.cwd).then(() => true, () => false))) throw new Error(`The directory is gone: ${command.cwd}`)
+      // The page that asked may have been reloaded meanwhile, and nobody would ever close this terminal.
+      if (window.pageId !== page) throw new Error('The window was reloaded.')
+      return { terminalId: terminals.open(command, target.cols, target.rows, gone) }
+    } catch (error) {
+      gone()
+      throw error
+    }
   })
   on(Channel.terminalAttach, z.tuple([id]), (terminalId) => terminals.attach(terminalId))
   on(Channel.terminalWrite, z.tuple([id, z.string().max(4_000_000)]), (terminalId, data) => terminals.write(terminalId, data))

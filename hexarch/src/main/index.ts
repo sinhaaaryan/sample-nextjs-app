@@ -7,7 +7,7 @@ import { createDemoEngines, createEngines } from './engines'
 import { registerIpc } from './ipc'
 import { createLog, describeError } from './log'
 import { installMenu } from './menu'
-import { blockingCount, Notifier } from './notifier'
+import { blockingCount, Notifier, unitsAtWork } from './notifier'
 import { guardDevServer, registerAppScheme, serveRenderer } from './protocol'
 import { Realm } from './realm'
 import { readShellEnv, type Env } from './shell-env'
@@ -107,7 +107,7 @@ function start(): void {
     if (stopped) return
     event.preventDefault()
     if (stopping) return
-    const busy = realm?.snapshot().units.filter((unit) => ['starting', 'working', 'waiting'].includes(unit.status)) ?? []
+    const busy = realm ? unitsAtWork(realm.snapshot()) : []
     if (quitConfirmed || busy.length === 0) return quitNow()
     void confirmQuit(busy.map((unit) => unit.name)).then((yes) => (yes ? quitNow() : window?.show()))
   })
@@ -159,7 +159,7 @@ async function confirmQuit(names: string[]): Promise<boolean> {
   const { response } = await dialog.showMessageBox({
     type: 'question',
     message: names.length === 1 ? `${names[0]} is still working` : `${names.length} units are still working`,
-    detail: 'Quitting stops them in the middle of their turn. Their sessions are kept and you can carry on later.',
+    detail: 'Quitting stops them, and any helpers they left running, in the middle of their work. Their sessions are kept and you can carry on later.',
     buttons: ['Quit', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

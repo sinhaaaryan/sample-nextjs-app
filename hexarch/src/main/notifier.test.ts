@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Loop, RealmSnapshot } from '@shared/types'
-import { blockingCount, Notifier, type Notice } from './notifier'
+import type { Escort, Loop, RealmSnapshot, UnitStatus } from '@shared/types'
+import { blockingCount, Notifier, unitsAtWork, type Notice } from './notifier'
 
 let loops: Loop[]
 let focused: boolean
@@ -57,4 +57,10 @@ it('stays quiet about the others when focused, and about everything when turned 
   open('b', 'blocking')
   vi.runAllTimers()
   expect(shown).toEqual([])
+})
+
+it('counts a unit as at work while a helper of it is', () => {
+  const unit = (name: string, status: UnitStatus, ...escorts: Escort['status'][]) => ({ name, status, escorts: escorts.map((s) => ({ status: s })) })
+  const units = [unit('a', 'idle', 'done'), unit('b', 'idle', 'done', 'working'), unit('c', 'waiting'), unit('d', 'dormant')]
+  expect(unitsAtWork({ units } as unknown as RealmSnapshot).map(({ name }) => name)).toEqual(['b', 'c'])
 })

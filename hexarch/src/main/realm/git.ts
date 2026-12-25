@@ -7,8 +7,11 @@ import type { FileDiff, GitState, Unit } from '@shared/types'
 const READ_TIMEOUT = 30_000
 /** Commits may run hooks, and new worktrees may be large. */
 const WRITE_TIMEOUT = 300_000
-const MAX_UNTRACKED_READ = 1_000_000
-const MAX_UNTRACKED_FILES = 500
+const MAX_READ = 1_000_000
+const MAX_FILES_READ = 500
+/** Files looked at together. */
+const BATCH = 256
+const REVIEW_ATTEMPTS = 3
 const MAX_PATCH = 1_000_000
 
 export class GitError extends Error {}
@@ -87,7 +90,7 @@ export async function survey(cwd: string): Promise<Survey | undefined> {
 
   const state: GitState = { branch: 'HEAD', ahead: 0, behind: 0, changedFiles: 0, insertions: 0, deletions: 0 }
   const files: string[] = []
-  const untracked: string[] = []
+  const untracked = new Set<string>()
   for (const entry of status.split('\0')) {
     if (entry.startsWith('# branch.head ')) {
       const name = entry.slice('# branch.head '.length)
@@ -100,7 +103,7 @@ export async function survey(cwd: string): Promise<Survey | undefined> {
       const fields = { '1': 8, u: 10, '?': 1 }[entry[0] as '1' | 'u' | '?']
       const path = entry.split(' ').slice(fields).join(' ').slice(prefix.length)
       files.push(path)
-      if (entry[0] === '?') untracked.push(path)
+      if (entry[0] === '?') untracked.add(path)
     }
   }
   state.changedFiles = files.length
@@ -111,13 +114,16 @@ export async function survey(cwd: string): Promise<Survey | undefined> {
     state.deletions += Number(minus) || 0
   }
   const hash = createHash('sha1').update(status.replace(/# branch[^\0]*\0/g, '')).update(numstat)
-  for (const path of untracked.slice(0, MAX_UNTRACKED_FILES)) {
-    const stat = await lstat(join(cwd, path)).catch(() => undefined)
-    if (!stat) continue
-    hash.update(`${path}:${stat.size}:${stat.mtimeMs}`)
-    if (stat.isFile() && stat.size <= MAX_UNTRACKED_READ) {
-      const text = await readFile(join(cwd, path)).catch(() => undefined)
-      if (text && !isBinary(text)) state.insertions += countLines(text)
+  // Status and numstat stay the same when a changed line changes again, so what the files hold counts as well.
+  const stats = (paths: string[]) => Promise.all(paths.map((path) => lstat(join(cwd, path)).catch(() => undefined)))
+  for (let at = 0; at < files.length; at += BATCH) {
+    const batch = files.slice(at, at + BATCH)
+    for (const [i, stat] of (await stats(batch)).entries()) {
+      const path = batch[i]!
+      const readable = at + i < MAX_FILES_READ && stat?.isFile() && stat.size <= MAX_READ
+      const content = readable ? await readFile(join(cwd, path)).catch(() => undefined) : undefined
+      hash.update(`${path}\0${stat?.size}\0`).update(content ?? `${stat?.mtimeMs}`)
+      if (content && untracked.has(path) && !isBinary(content)) state.insertions += countLines(content)
     }
   }
   return { git: state, files, head, fingerprint: hash.digest('hex') }
@@ -127,6 +133,19 @@ function countLines(content: Buffer): number {
   let lines = 0
   for (const byte of content) if (byte === 10) lines++
   return content.length > 0 && content.at(-1) !== 10 ? lines + 1 : lines
+}
+
+/** Everything uncommitted, and the fingerprint of exactly that. */
+export async function review(cwd: string): Promise<{ files: FileDiff[]; state: string }> {
+  let state = (await survey(cwd))?.fingerprint
+  for (let attempt = 1; ; attempt++) {
+    const files = await diff(cwd)
+    const now = (await survey(cwd))?.fingerprint
+    if (now !== undefined && now === state) return { files, state }
+    // Somebody keeps writing, or this is no repository. An empty state matches nothing, so it cannot be committed.
+    if (now === undefined || attempt === REVIEW_ATTEMPTS) return { files, state: '' }
+    state = now
+  }
 }
 
 const isBinary = (content: Buffer): boolean => content.subarray(0, 8000).includes(0)
@@ -146,7 +165,7 @@ export async function diff(cwd: string): Promise<FileDiff[]> {
   const known = new Set(diffs.map((d) => d.path))
   const untracked = others.split('\0').filter((path) => path && !known.has(path))
   for (const [i, path] of untracked.entries()) {
-    diffs.push(i < MAX_UNTRACKED_FILES ? await diffOfNewFile(cwd, path) : { path, patch: '', status: 'added', insertions: 0, deletions: 0 })
+    diffs.push(i < MAX_FILES_READ ? await diffOfNewFile(cwd, path) : { path, patch: '', status: 'added', insertions: 0, deletions: 0 })
   }
   return diffs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 }
@@ -158,7 +177,7 @@ async function diffOfNewFile(cwd: string, path: string): Promise<FileDiff> {
     const stat = await lstat(full)
     let content: Buffer
     if (stat.isSymbolicLink()) content = Buffer.from(await readlink(full))
-    else if (stat.isFile() && stat.size <= MAX_UNTRACKED_READ) content = await readFile(full)
+    else if (stat.isFile() && stat.size <= MAX_READ) content = await readFile(full)
     else return result
     if (content.length === 0 || isBinary(content)) return result
     const text = content.toString('utf8')
@@ -257,6 +276,13 @@ export async function addWorktree(cityPath: string, path: string, branch: string
   return { worktree: { path, branch, baseBranch }, cwd: resolve(path, prefix) }
 }
 
+/** Ignored files and directories that tools make again, among them where Claude Code keeps "always allow" answers. */
+const REGENERABLE = new RegExp(`^(${[
+  'node_modules', 'bower_components', 'vendor', 'Pods', 'dist', 'build', 'out', 'target', 'coverage', 'DerivedData', '\\.venv', 'venv', '__pycache__',
+  '\\.(next|nuxt|output|svelte-kit|angular|astro|turbo|vite|parcel-cache|cache|nyc_output|gradle|dart_tool|tox|eggs)',
+  '\\.(pytest|mypy|ruff)_cache', '\\.eslintcache', '\\.DS_Store', 'settings\\.local\\.json', '.+\\.(tsbuildinfo|pyc|egg-info)',
+].join('|')})$`)
+
 /**
  * Removes a worktree when nothing in it would be lost. Otherwise leaves it and says why.
  */
@@ -267,9 +293,10 @@ export async function retireWorktree(cityPath: string, worktree: NonNullable<Uni
     return { removed: true }
   }
   try {
-    if ((await git(path, ['status', '--porcelain', '--untracked-files=normal'])).trim() !== '') {
-      return { removed: false, why: 'it has uncommitted changes' }
-    }
+    const entries = (await git(path, ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching'])).split('\0').filter(Boolean)
+    if (entries.some((entry) => !entry.startsWith('!! '))) return { removed: false, why: 'it has uncommitted changes' }
+    const [first, ...more] = entries.map((entry) => entry.slice(3)).filter((file) => !file.split('/').some((part) => REGENERABLE.test(part)))
+    if (first) return { removed: false, why: `it has files that git ignores: ${first}${more.length > 0 ? ` and ${more.length} more` : ''}` }
     for (const tip of new Set(['HEAD', `refs/heads/${branch}`])) {
       const refs = await git(path, ['for-each-ref', `--contains=${await commitOf(path, tip)}`, '--format=%(refname)', 'refs/heads', 'refs/remotes'])
       const elsewhere = refs.split('\n').some((ref) => ref !== '' && !ref.endsWith(`/${branch}`))

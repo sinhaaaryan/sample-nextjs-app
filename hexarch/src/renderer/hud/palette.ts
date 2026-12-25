@@ -179,7 +179,7 @@ export function askRenameCity(cityId: string, name: string): void {
 export function askRemoveCity(cityId: string, name: string, units: number): void {
   ask({
     title: `Remove ${name} from the map?`,
-    body: `${units ? `Its ${units === 1 ? 'unit is' : `${units} units are`} disbanded. ` : ''}No files are touched.`,
+    body: `${units ? `Its ${units === 1 ? 'unit is' : `${units} units are`} disbanded. ` : ''}The project's own files stay as they are, and so do worktrees with work in them.`,
     confirm: 'Remove from map',
     danger: true,
     onConfirm: () => send({ type: 'city.remove', cityId }),

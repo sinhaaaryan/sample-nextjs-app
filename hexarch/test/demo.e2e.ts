@@ -73,9 +73,9 @@ it('edits are real: they show up in the diff and can be committed', async () => 
   const city = cities.find((c) => c.name === 'Tidewater')!
   await app.until('Tidewater to change', (s) => s.cities.find((c) => c.id === city.id)?.git?.changedFiles)
   await app.until('Tidewater to rest', (s) => !s.units.some((u) => u.cityId === city.id && ['working', 'starting'].includes(u.status)))
-  const diffs = await app.api((api, cityId: string) => api.query('diff', { cityId }), city.id)
-  expect(diffs.map((d) => d.path)).toContain('tidewater/load.py')
-  await app.dispatch({ type: 'city.commit', cityId: city.id, message: 'Close the file' })
+  const { files, state } = await app.api((api, cityId: string) => api.query('diff', { cityId }), city.id)
+  expect(files.map((d) => d.path)).toContain('tidewater/load.py')
+  await app.dispatch({ type: 'city.commit', cityId: city.id, message: 'Close the file', state })
   expect(execFileSync('git', ['log', '--format=%s', '-1'], { cwd: city.path, encoding: 'utf8' }).trim()).toBe('Close the file')
   expect(units.length).toBeGreaterThan(0)
 })

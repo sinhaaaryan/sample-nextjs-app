@@ -194,6 +194,41 @@ describe('unit.swap', () => {
     expect(bench.realm.snapshot().units).toEqual([])
   })
 
+  it('tells everything to an engine that began a new conversation instead of resuming the old one', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working('Early wish')
+    session.finish('Done.')
+    await bench.do({ type: 'unit.swap', unitId: id, engine: 'codex' })
+    await bench.order(id, 'Later wish')
+    await until(() => bench.codex.last.running)
+    bench.codex.last.finish('ok')
+    bench.claude.onOpen = (s) => { s.sessionId = 'blank' }
+    await bench.do({ type: 'unit.swap', unitId: id, engine: 'claude' })
+    await bench.order(id, 'Go')
+    await until(() => bench.claude.last.sent.length === 1)
+    expect(bench.claude.last.options.resume).toBe(session.sessionId)
+    expect(bench.claude.last.texts[0]).toContain('You do not have its conversation')
+    expect(bench.claude.last.texts[0]).toContain('Early wish')
+    expect(bench.unit(id).tenures.at(-1)).toMatchObject({ sessionId: 'blank' })
+  })
+
+  it('does so without a swap, too', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working('Early wish')
+    session.finish('Done.')
+    session.emit({ type: 'closed' })
+    bench.claude.onOpen = (s) => { s.sessionId = 'blank' }
+    await bench.order(id, 'Go')
+    await until(() => bench.claude.sessions.length === 2 && bench.claude.last.sent.length === 1)
+    const [text] = bench.claude.last.texts
+    expect(text).toMatch(/^# Handoff[\s\S]*Early wish[\s\S]*\nGo$/)
+    expect(text).not.toContain('- Go')
+    expect((await bench.transcript(id)).at(-1)).toMatchObject({ type: 'handoff', from: 'claude', to: 'claude' })
+    await bench.order(id, 'More')
+    await until(() => bench.claude.last.sent.length === 2)
+    expect(bench.claude.last.texts[1]).toBe('More')
+  })
+
   it('starts the same engine over in a new session', async () => {
     const bench = await Bench.start()
     const { id, session } = await bench.working('Wish')
@@ -253,7 +288,7 @@ describe('git in the realm', () => {
     expect(loop).toMatchObject({ weight: 'housekeeping', title: expect.stringMatching(/^Uncommitted changes in /), detail: '1 file changed on main (+2 −0): new.txt.' })
     expect(loop).not.toHaveProperty('unitId')
     expect(bench.realm.snapshot().cities[0]).toMatchObject({ git: { changedFiles: 1 }, trackedFiles: 1 })
-    expect(await bench.realm.query('diff', { cityId: bench.cityId })).toMatchObject([{ path: 'new.txt' }])
+    expect(await bench.realm.query('diff', { cityId: bench.cityId })).toMatchObject({ files: [{ path: 'new.txt' }], state: expect.stringMatching(/^[0-9a-f]{40}$/) })
     for (const l of bench.loops()) await bench.do({ type: 'loop.close', loopId: l.id })
     await bench.do({ type: 'turn.end' })
     expect(changes(bench)).toHaveLength(1)
@@ -262,6 +297,29 @@ describe('git in the realm', () => {
     expect(changes(bench)).toEqual([])
     expect((await bench.closedLoops()).at(-1)!.resolution).toEqual({ how: 'committed', by: 'you', note: 'Add new' })
     expect(git(repo, 'log', '-1', '--format=%s').trim()).toBe('Add new')
+  })
+
+  it('commits what was shown and nothing that came after', async () => {
+    const repo = temporaryRepo()
+    const bench = await Bench.start(repo)
+    const { id, session } = await bench.working()
+    write(repo, { 'a.txt': 'one\n', 'readme.md': 'HELLO\n' })
+    session.finish('Done.')
+    const look = () => bench.realm.query('diff', { cityId: bench.cityId })
+    const commit = { type: 'city.commit', cityId: bench.cityId, message: 'Seen' } as const
+    const { state } = await look()
+    write(repo, { 'readme.md': 'howdy\n' })
+    expect(await bench.fails({ ...commit, state })).toBe('The changes have moved on since you looked. Check them again.')
+    const again = await look()
+    await bench.order(id, 'now rewrite auth')
+    await until(() => session.running)
+    expect(await bench.fails(commit)).toMatch(/^Ada is still working there/)
+    await bench.do({ ...commit, state: again.state })
+    expect(git(repo, 'status', '--porcelain')).toBe('')
+    session.emit({ type: 'escort', escort: { id: 'e', name: 'Scout', task: 't', status: 'working', startedAt: 0 } })
+    session.finish('Scout goes on.')
+    write(repo, { 'b.txt': 'half' })
+    expect(await bench.fails(commit)).toMatch(/^Ada is still working there/)
   })
 
   it('closes when someone else commits, and stays away once dismissed until something changes', async () => {

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { addWorktree, commitAll, countTracked, diff, listFiles, retireWorktree, survey } from './git'
+import { addWorktree, commitAll, countTracked, diff, listFiles, retireWorktree, review, survey } from './git'
 import { cleanUp, git, temporaryDir, temporaryRepo, write } from './test-realm'
 
 afterEach(cleanUp)
@@ -91,6 +91,19 @@ describe('diff', () => {
   })
 })
 
+describe('review', () => {
+  it('names a state that changes with every change, even one that git counts the same', async () => {
+    const dir = temporaryRepo({ 'a.txt': 'a\n' })
+    write(dir, { 'a.txt': 'b\n' })
+    const first = await review(dir)
+    expect(first.files).toMatchObject([{ path: 'a.txt' }])
+    expect(await review(dir)).toEqual(first)
+    write(dir, { 'a.txt': 'c\n' })
+    expect((await review(dir)).state).not.toBe(first.state)
+    expect(await review(temporaryDir())).toEqual({ files: [], state: '' })
+  })
+})
+
 describe('commitAll', () => {
   it('commits everything with a message of any shape, and says when there is nothing', async () => {
     const dir = temporaryRepo()
@@ -136,6 +149,16 @@ describe('worktrees', () => {
     expect(existsSync(join(path, 'b.txt'))).toBe(true)
     git(repo, 'merge', '--quiet', 'hexarch/ada-1')
     expect(await retireWorktree(repo, made.worktree)).toEqual({ removed: true })
+  })
+
+  it('are kept for ignored files, unless those can be made again', async () => {
+    const ignore = { '.gitignore': 'node_modules/\nsettings.local.json\ndist\n*.pyc\n.env\n*.sqlite\n' }
+    const repo = temporaryRepo(ignore)
+    const { worktree } = await addWorktree(repo, join(temporaryDir(), 'ada'), 'hexarch/ada-1')
+    write(worktree.path, { 'node_modules/x/.env': '', 'pkg/dist/a.js': '', 'pkg/__pycache__/a.pyc': '', '.claude/settings.local.json': '{}', '.env': 'SECRET=1', 'db/dev.sqlite': 'data' })
+    expect(await retireWorktree(repo, worktree)).toEqual({ removed: false, why: 'it has files that git ignores: .env and 1 more' })
+    for (const file of ['.env', 'db/dev.sqlite']) rmSync(join(worktree.path, file))
+    expect(await retireWorktree(repo, worktree)).toEqual({ removed: true })
   })
 
   it('are kept when commits sit on a detached HEAD', async () => {

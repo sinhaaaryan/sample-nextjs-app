@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Todo } from '@shared/types'
 import { hexDistance } from '@shared/hex'
+import type { FakeSession } from './fake-engine'
 import { Transcript } from './transcript'
 import { Bench, cleanUp, pause, temporaryDir, until } from './test-realm'
 
@@ -59,6 +60,40 @@ describe('loops from requests', () => {
     session.onRespond = () => {}
     await bench.do({ type: 'unit.respond', unitId: id, requestId, response: { optionId: 'yes' } })
     expect(bench.loops()).toEqual([])
+  })
+
+  it('says so when the engine let go of the request and then failed at what the answer asked for', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    await bench.order(id, 'then deploy', 'queue')
+    const requestId = session.ask('npm publish')
+    session.onRespond = (settled) => {
+      session.emit({ type: 'request-resolved', requestId: settled })
+      throw new Error('stream disconnected')
+    }
+    expect(await bench.fails({ type: 'unit.respond', unitId: id, requestId, response: { optionId: 'yes', message: 'but only as beta' } })).toBe('stream disconnected')
+    const lost = {
+      kind: 'error', title: 'Ada did not get your answer: stream disconnected',
+      detail: 'It was waiting for your approval to run `npm publish`. You answered: "Allow: but only as beta". Tell it with your next order.',
+    }
+    expect(bench.loops()).toMatchObject([lost])
+    expect(JSON.stringify(await bench.transcript(id))).toContain('but only as beta')
+    session.finish('Published.')
+    await pause()
+    expect(bench.loops()).toMatchObject([lost, { kind: 'report' }])
+    expect(session.sent).toHaveLength(1)
+  })
+
+  it('keeps quiet when the turn ended before the answer arrived', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    const requestId = session.ask('ls')
+    session.onRespond = () => {
+      session.finish('Never mind.')
+      throw new Error('no such request')
+    }
+    await bench.do({ type: 'unit.respond', unitId: id, requestId, response: { optionId: 'yes' } })
+    expect(bench.kinds()).toEqual(['report'])
   })
 
   it('words questions, plans, forms and requests of helpers', async () => {
@@ -123,6 +158,45 @@ describe('loops from endings', () => {
     session.finish('ok')
     await until(() => session.sent.length === 3)
     expect(session.texts).toEqual(['Fix the login page', 'try again', 'then deploy'])
+  })
+
+  it.each([
+    ['a question', 'reply', (session: FakeSession) => session.finish('I can drop the table or migrate it. Which one do you want?')],
+    ['a turn that was cut off', 'unfinished', (session: FakeSession) => session.end('interrupted')],
+  ])('%s comes before the queue', async (_, kind, end) => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    await bench.order(id, 'then deploy', 'queue')
+    end(session)
+    await pause()
+    expect(session.sent).toHaveLength(1)
+    expect(bench.loops()).toMatchObject([{ kind, detail: expect.stringContaining('1 order is still queued and will follow your next one.') }])
+    expect(bench.unit(id).queue).toHaveLength(1)
+    // A turn the agent starts by itself does not settle it.
+    session.start()
+    session.finish('The background job finished.')
+    await pause()
+    expect(session.sent).toHaveLength(1)
+    await bench.order(id, 'migrate')
+    await until(() => session.sent.length === 2 && session.running)
+    session.finish('ok')
+    await until(() => session.sent.length === 3)
+    expect(session.texts.slice(1)).toEqual(['migrate', 'then deploy'])
+  })
+
+  it.each([
+    ['an empty order', (bench: Bench, id: string) => bench.order(id, '')],
+    ['the end of the turn', (bench: Bench) => bench.do({ type: 'turn.end' })],
+  ])('an interrupted unit keeps its queue until %s', async (_, release) => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    await bench.order(id, 'then deploy', 'queue')
+    await bench.do({ type: 'unit.interrupt', unitId: id })
+    await pause()
+    expect(session.sent).toHaveLength(1)
+    expect(bench.unit(id)).toMatchObject({ status: 'idle', queue: [{ text: 'then deploy' }] })
+    await release(bench, id)
+    await until(() => session.sent.length === 2)
   })
 
   it('none when the user interrupts, also when the engine reports that as an error or stays silent', async () => {
@@ -247,6 +321,35 @@ describe('crashes', () => {
     await until(() => bench.claude.last.closed)
   })
 
+  it('settings changed during the start reach the session before any order does, or it does not run', async () => {
+    const bench = await Bench.start()
+    let open = (): void => {}
+    let refuse = true
+    bench.claude.onOpen = (s) => {
+      if (refuse) s.configure = () => Promise.reject(new Error('unknown mode'))
+      return new Promise((resolve) => (open = resolve))
+    }
+    const id = await bench.spawn({ order: 'clean up', config: { stance: 'full' } })
+    const start = async (n: number, stance: 'ask' | 'edits') => {
+      const session = await until(() => bench.claude.sessions[n])
+      await bench.do({ type: 'unit.configure', unitId: id, patch: { stance } })
+      open()
+      return session
+    }
+    const first = await start(0, 'ask')
+    expect(await until(() => bench.loops()[0])).toMatchObject({ kind: 'error', title: 'Ada could not start Claude Code: unknown mode' })
+    await until(() => first.closed)
+    expect(first.sent).toEqual([])
+    expect(bench.unit(id)).toMatchObject({ status: 'failed', config: { stance: 'ask' }, queue: [{ text: 'clean up' }] })
+
+    refuse = false
+    await bench.order(id, '')
+    const second = await start(1, 'edits')
+    await until(() => second.sent.length === 1)
+    expect(second.options.config.stance).toBe('ask')
+    expect(second.configured).toMatchObject([{ stance: 'edits' }])
+  })
+
   it('quitting while opening counts as failing to start', async () => {
     const bench = await Bench.start()
     bench.claude.onOpen = (session) => {
@@ -285,7 +388,7 @@ describe('orders on their way', () => {
     open()
     await until(() => session.sent.length === 3)
     expect(session.texts).toEqual(['a', 'b', 'c'])
-    session.finish('Should I stop here?')
+    session.finish('Done with those.')
     await until(() => session.sent.length === 4)
     expect(session.texts.at(-1)).toBe('q')
     expect(bench.loops()).toEqual([])
@@ -637,8 +740,69 @@ describe('cities and units', () => {
     session.finish('Done.')
     expect(await bench.realm.terminalCommand(id)).toEqual({ file: 'claude', args: ['--resume', session.sessionId], env: {}, cwd: bench.path })
     expect(session.closed).toBe(true)
+    bench.realm.terminalClosed(id)
+    expect(bench.unit(id).inTerminal).toBeUndefined()
     await bench.order(id, 'more')
     await until(() => bench.claude.sessions.length === 2)
+  })
+
+  it('leaves the session to its terminal until that has closed, then sends what was ordered meanwhile', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    session.finish('Done.')
+    await bench.do({ type: 'loop.close', loopId: bench.loops()[0]!.id })
+    await bench.do({ type: 'backlog.add', cityId: bench.cityId, text: 'backlog job' })
+    await bench.realm.terminalCommand(id)
+    await bench.do({ type: 'turn.end' })
+    expect(bench.realm.snapshot().cities[0]!.backlog).toHaveLength(1)
+    const refused = [
+      { type: 'unit.act', unitId: id, actionId: 'compact' }, { type: 'unit.swap', unitId: id, engine: 'codex' }, { type: 'unit.order', unitId: id, text: '', via: 'text' },
+    ]
+    await bench.order(id, 'one')
+    for (const command of refused) expect(await bench.fails(command)).toBe('Ada is open in its own terminal. Close that first.')
+    await expect(bench.realm.terminalCommand(id)).rejects.toThrow('open in its own terminal')
+    await bench.order(id, 'two', 'queue')
+    await pause()
+    expect(bench.unit(id)).toMatchObject({ inTerminal: true, status: 'dormant', queue: [{ text: 'one' }, { text: 'two' }] })
+    expect(bench.claude.sessions).toHaveLength(1)
+
+    bench.realm.terminalClosed(id)
+    await until(() => bench.claude.sessions.length === 2 && bench.claude.last.sent.length === 1)
+    await pause()
+    expect(bench.claude.last.texts).toEqual(['one'])
+    bench.claude.last.finish('ok')
+    await until(() => bench.claude.last.sent.length === 2)
+    expect(bench.claude.last.texts).toEqual(['one', 'two'])
+  })
+
+  it('opens the terminal again as soon as the last one is gone, and frees the unit when it cannot be opened', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    await bench.order(id, 'held', 'queue')
+    session.finish('Which one?')
+    await bench.realm.terminalCommand(id)
+    const again = bench.realm.terminalCommand(id)
+    await pause(20)
+    bench.realm.terminalClosed(id)
+    expect(await again).toMatchObject({ file: 'claude' })
+    expect(bench.unit(id).inTerminal).toBe(true)
+    bench.realm.terminalClosed(id)
+    bench.claude.terminalCommand = () => Promise.reject(new Error('not found'))
+    await expect(bench.realm.terminalCommand(id)).rejects.toThrow('not found')
+    expect(bench.unit(id).inTerminal).toBeUndefined()
+    await pause()
+    // None of this was an answer to the question.
+    expect(bench.unit(id).queue).toMatchObject([{ text: 'held' }])
+    expect(bench.kinds()).toEqual(['reply'])
+  })
+
+  it('does not stop a helper to open the terminal', async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    session.emit({ type: 'escort', escort: { id: 'e', name: 'Scout', task: 't', status: 'working', startedAt: 0 } })
+    session.finish('Scout goes on.')
+    await expect(bench.realm.terminalCommand(id)).rejects.toThrow("Ada's helper Scout is still working")
+    expect(session.closed).toBe(false)
   })
 
   it('refuses engines that are not installed, but looks again first', async () => {

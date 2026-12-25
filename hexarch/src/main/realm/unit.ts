@@ -2,16 +2,16 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import type { EngineAdapter, EngineEvent, EngineSession } from '@shared/engine'
 import type {
-  ActionResult, EngineId, EngineTenure, ImageInput, OrderSource, PendingRequest, QueuedOrder, RequestResponse,
+  ActionResult, EngineId, EngineTenure, Escort, ImageInput, OrderSource, PendingRequest, QueuedOrder, RequestResponse,
   Settings, TranscriptItem, TranscriptOp, TurnOutcome, Unit, UnitConfig, Usage,
 } from '@shared/types'
 import { excerpt } from '@shared/util'
 import { deferred, guard, messageOf, sleep, SupersededError, TimeoutError, type Deferred } from './async'
 import { findAsk } from './closing'
-import { describeAnswer, describeEnding, describeRequest, describeStall, describeWait, type Wording } from './describe'
-import { recentCommits, survey } from './git'
-import { CARRY_ON, DECISION_PREFIX, withBrief, writeBrief } from './handoff'
-import { classifyEnding, isStalled, loopKey, openTodos, SETTLED_BY_ORDERS, supersededBy, type LoopBook, type Resolution } from './loops'
+import { describeAnswer, describeEnding, describeLostAnswer, describeRequest, describeStall, describeWait, type Wording } from './describe'
+import { recentCommits, survey, type Survey } from './git'
+import { CARRY_ON, DECISION_PREFIX, withBrief, writeBrief, type BriefInput } from './handoff'
+import { classifyEnding, HOLDS_QUEUE, isStalled, loopKey, openTodos, SETTLED_BY_ORDERS, supersededBy, type LoopBook, type Resolution } from './loops'
 import type { StoredUnit } from './store'
 import { Transcript } from './transcript'
 
@@ -75,6 +75,7 @@ interface ActiveTurn {
 interface FinishedTurn {
   outcome: TurnOutcome
   byUser: boolean
+  startedAt: number
   from: number
   error?: string
 }
@@ -110,8 +111,13 @@ export class UnitActor {
   private loading: Promise<void> | undefined
 
   private session: EngineSession | undefined
-  private opening: { result: Promise<EngineSession>; abort: Deferred<never>; died?: Error } | undefined
+  /** `config` is what the engine was told to start with. */
+  private opening: { result: Promise<EngineSession>; abort: Deferred<never>; config: UnitConfig; died?: Error } | undefined
   private epoch = 0
+  /** Epoch of a session that is being closed, while no other has been opened. */
+  private leaving: number | undefined
+  /** Settles once the engine's own terminal has let go of the session. */
+  private terminal: Deferred<void> | undefined
   private gone = deferred()
   /** Transcript length when the session was opened; engines may reuse ids from before that. */
   private sessionStart = 0
@@ -141,6 +147,8 @@ export class UnitActor {
   private brief: StoredUnit['brief']
   private acceptedTodos: string | undefined
   private failed = false
+  /** The queue waits for the user's next order, or for being let go. */
+  private held: boolean
   private swapping = false
   /** What to go back to if a swap does not work out, or is cut short by a crash. */
   private beforeSwap: Pick<Unit, 'engine' | 'config' | 'context' | 'suggestion' | 'tenures'> | undefined
@@ -157,6 +165,7 @@ export class UnitActor {
     this.undelivered = new Set(stored.undelivered)
     this.brief = stored.brief
     this.acceptedTodos = stored.acceptedTodos
+    this.held = stored.unit.queue.length > 0
   }
 
   get id(): string {
@@ -177,21 +186,26 @@ export class UnitActor {
     return this.unit.requests.some((request) => request.standing)
   }
 
+  /** A helper that works on in the background. It lives and dies with the engine's process. */
+  get helper(): Escort | undefined {
+    return this.unit.escorts.find((escort) => escort.status === 'working')
+  }
+
   get tenure(): EngineTenure {
     return this.unit.tenures.at(-1)!
   }
 
   get canTakeWork(): boolean {
-    return !this.busy && !this.failed && !this.disposed && this.unit.requests.length === 0
+    return !this.busy && !this.failed && !this.disposed && !this.unit.inTerminal && this.unit.requests.length === 0
   }
 
   stored(): StoredUnit {
     return {
-      unit: { ...this.unit, ...this.beforeSwap, queue: [...this.outbox, ...this.unit.queue] },
+      unit: { ...this.unit, ...this.beforeSwap, inTerminal: undefined, queue: [...this.outbox, ...this.unit.queue] },
       undelivered: [...this.outbox.map((order) => order.id), ...this.undelivered],
       brief: this.brief,
       acceptedTodos: this.acceptedTodos,
-      busy: this.busy || (this.lull !== undefined && (this.unreported !== undefined || this.unit.queue.length > 0)),
+      busy: this.busy || (this.unit.inTerminal && !this.held && this.undelivered.size > 0) || (this.lull !== undefined && (this.unreported !== undefined || this.unit.queue.length > 0)),
     }
   }
 
@@ -230,15 +244,21 @@ export class UnitActor {
    */
   order(text: string, images: ImageInput[] | undefined, via: OrderSource, whenBusy: 'steer' | 'queue'): void {
     if (text.trim() === '' && !images?.length) {
-      // An empty order means "go on" to a unit whose queue was held back by an error or a restart.
+      // An empty order means "go on" to a unit whose queue is held back.
       if (this.busy || this.unit.queue.length === 0) throw new Error('There is nothing in that order.')
       if (this.standing) throw new Error(`${this.unit.name} is still waiting for ${describeWait(this.unit.requests[0]!)}.`)
+      this.requireSession()
       this.releaseQueue()
       return
     }
     const order: QueuedOrder = { id: randomUUID(), text, ...(images?.length ? { images } : {}), createdAt: this.host.now() }
     this.host.orderGiven()
-    if ((this.busy && whenBusy === 'queue') || (this.standing && via === 'backlog')) {
+    if (this.unit.inTerminal) {
+      // Goes out when the terminal closes, except for what was to wait for the order before it.
+      if (whenBusy === 'steer' || this.undelivered.size === 0) this.undelivered.add(order.id)
+      this.held = false
+    }
+    if (this.unit.inTerminal || (this.busy && whenBusy === 'queue') || (this.standing && via === 'backlog')) {
       this.unit.queue.push(order)
       this.update(true)
       return
@@ -286,7 +306,7 @@ export class UnitActor {
 
   /** Whether the engine may be given an order right now. */
   private get open(): boolean {
-    return !this.disposed && !this.swapping && !this.turn?.stopping && !this.heldUp
+    return !this.disposed && !this.swapping && !this.unit.inTerminal && !this.turn?.stopping && !this.heldUp
   }
 
   private async pump(): Promise<void> {
@@ -364,6 +384,7 @@ export class UnitActor {
   private delivered(order: QueuedOrder): void {
     if (this.outbox[0] === order) this.outbox.shift()
     this.brief = undefined
+    this.held = false
     this.host.changed(true)
   }
 
@@ -405,6 +426,7 @@ export class UnitActor {
     const adapter = host.adapter(unit.engine)
     const abort = deferred<never>()
     this.gone = deferred()
+    this.leaving = undefined
     this.sessionStart = this.transcript.length
     this.aliases.clear()
     this.resolved.clear()
@@ -416,14 +438,28 @@ export class UnitActor {
       if (!(await stat(unit.cwd).then((s) => s.isDirectory(), () => false))) throw new Error(`The directory ${unit.cwd} is gone.`)
       const attempt = (async () =>
         adapter.open(
-          { unitId: unit.id, cwd: unit.cwd, config, title: `${unit.name}: ${unit.objective}`, ...(resume ? { resume } : {}) },
+          { unitId: unit.id, cwd: unit.cwd, config: { ...config }, title: `${unit.name}: ${unit.objective}`, ...(resume ? { resume } : {}) },
           (event) => this.receive(epoch, event),
         ))()
+      const check = (): void => {
+        if (epoch !== this.epoch) throw new SupersededError('Superseded')
+        if (this.opening?.died) throw this.opening.died
+      }
       let session: EngineSession
       try {
         session = await guard(() => Promise.race([attempt, abort.promise]), host.timeouts.open, `${adapter.name} did not start in time.`)
-        if (epoch !== this.epoch) throw new SupersededError('Superseded')
-        if (this.opening?.died) throw this.opening.died
+        check()
+        // Changed by the user while the session was opening. Going on without would let it do more than the user allows.
+        while (!sameConfig(unit.config, config)) {
+          Object.assign(config, { model: undefined, effort: undefined }, unit.config)
+          const { stance, model, effort } = config
+          await guard(() => Promise.race([session.configure({ stance, model, effort }), abort.promise]), host.timeouts.query, `${adapter.name} did not take the new settings.`)
+          check()
+        }
+        if (resume && session.sessionId && session.sessionId !== resume && !this.swapping) {
+          await this.startOver()
+          check()
+        }
       } catch (error) {
         // It may still open later, with nobody left to use it.
         attempt.then((late) => late.close()).catch(() => {})
@@ -433,12 +469,6 @@ export class UnitActor {
       this.session = session
       if (session.sessionId) this.tenure.sessionId = session.sessionId
       host.changed(true)
-      const { stance, model, effort } = unit.config
-      if (stance !== config.stance || model !== config.model || effort !== config.effort) {
-        // Changed by the user while the session was opening.
-        await guard(() => session.configure({ stance, model, effort }), host.timeouts.query, 'timed out').catch((error) =>
-          host.toast('error', `${adapter.name} did not take the new settings of ${unit.name}: ${messageOf(error)}`, unit.id))
-      }
       return session
     }
 
@@ -447,14 +477,24 @@ export class UnitActor {
       if (!this.disposed) this.update()
     })
     result.catch(() => {})
-    this.opening = { result, abort }
+    this.opening = { result, abort, config }
     this.update()
     return result
   }
 
-  /** Lets go of the session. Nothing it says from now on counts. */
+  /** The engine no longer had the conversation and began a new one, which has to be told everything. */
+  private async startOver(): Promise<void> {
+    const name = this.host.engineName(this.unit.engine)
+    const items = this.unsent(this.transcript.all())
+    if (!items.some((item) => item.type === 'user' || item.type === 'assistant')) return
+    const text = this.writeBrief(items, { from: name, resuming: false, git: await this.gitState() })
+    this.handOver(this.unit.engine, text)
+    this.brief = { text }
+  }
+
+  /** Lets go of the session. Nothing it says from now on counts, except for the id to resume it by. */
   private async dropSession(): Promise<void> {
-    const { session, opening } = this
+    const { session, opening, epoch } = this
     this.epoch++
     this.session = undefined
     this.opening = undefined
@@ -468,17 +508,21 @@ export class UnitActor {
     if (!this.disposed) this.dropRequests('The session was closed')
     opening?.abort.reject(new SupersededError('Superseded'))
     if (!session) return
+    this.leaving = epoch
     try {
       await guard(() => session.close(), this.host.timeouts.close, 'timed out')
     } catch (error) {
       this.host.log(`${this.unit.name}: closing the session: ${messageOf(error)}`)
+    } finally {
+      if (this.leaving === epoch) this.leaving = undefined
     }
   }
 
   /* ---------------------------------------------------------- events */
 
   private receive(epoch: number, event: EngineEvent): void {
-    if (epoch !== this.epoch || this.disposed) return
+    const parting = event?.type === 'session' && epoch === this.leaving
+    if (!parting && (epoch !== this.epoch || this.disposed)) return
     try {
       this.handle(event)
     } catch (error) {
@@ -534,6 +578,7 @@ export class UnitActor {
         return host.changed()
       case 'config':
         unit.config = mergeConfig(unit.config, event.patch)
+        if (this.opening) Object.assign(this.opening.config, mergeConfig(this.opening.config, event.patch))
         return host.changed()
       case 'suggestion':
         unit.suggestion = event.text || undefined
@@ -655,7 +700,7 @@ export class UnitActor {
     this.unit.activity = ''
     turn?.over.resolve()
 
-    const finished: FinishedTurn = { outcome, byUser, from, error }
+    const finished: FinishedTurn = { outcome, byUser, startedAt: turn?.startedAt ?? host.now(), from, error }
     if (this.sending && outcome !== 'error') {
       this.undecided = finished
       this.update(true)
@@ -665,43 +710,48 @@ export class UnitActor {
     host.turnOver(this)
   }
 
-  /** Goes on with the next order, or opens the loop the turn has earned. */
   private afterTurn(turn: FinishedTurn): void {
-    const failed = turn.outcome === 'error' && !turn.byUser
-    if (failed) {
+    if (turn.outcome === 'error' && !turn.byUser) {
       // Sending more into a broken engine would only use the orders up.
       this.sending = undefined
       this.holdOutbox()
-    } else if (!this.swapping) {
-      if (this.outbox.length > 0) {
-        this.update(true)
-        void this.pump()
-        return
-      }
-      // Orders the engine turned down were not meant to wait; the rest of the queue lets questions go first.
-      if (this.undelivered.size > 0 || (this.unit.queue.length > 0 && !this.standing)) return this.releaseQueue()
+    } else if (!this.swapping && this.outbox.length > 0) {
+      this.update(true)
+      void this.pump()
+      return
     }
-    this.openEnding(turn)
-    this.update(true)
+    this.conclude(turn)
   }
 
-  private openEnding(turn: FinishedTurn): void {
+  /**
+   * Goes on with the queue, or opens the loop the turn has earned. Queued orders were written before the turn
+   * ended, so they are no answer to a question, a failure or an interruption.
+   */
+  private conclude(turn: FinishedTurn): void {
+    const { unit, host } = this
     const closing = this.transcript.from(turn.from).findLast((item) => item.type === 'assistant' && !item.escortId && item.text.trim() !== '')
     const text = closing?.type === 'assistant' ? closing.text : undefined
     const ask = text === undefined ? undefined : findAsk(text)
-    const kind = classifyEnding({ ...turn, todos: this.unit.todos, acceptedTodos: this.acceptedTodos, ask })
-    if (!kind) return
-    const wording = describeEnding(kind, this.unit, { error: turn.error, ask, closing: text, held: this.unit.queue.length })
-    this.closeLoops(supersededBy(kind), { how: 'resolved', by: 'agent', note: 'A newer turn has ended since' })
-    if (kind === 'report' || kind === 'reply') {
-      if (this.standing && !this.swapping) {
-        // The request is what the turn led up to, and one thing to look at is enough.
-        this.unreported = turn
-        return
+    const kind = classifyEnding({ ...turn, todos: unit.todos, acceptedTodos: this.acceptedTodos, ask })
+    // The request is what the turn led up to, and one thing to look at is enough.
+    const covered = this.standing && !this.swapping && (kind === 'report' || kind === 'reply')
+    if (turn.byUser) this.held = true
+    const holds = this.held || (kind !== undefined && !covered && HOLDS_QUEUE.includes(kind))
+    // Orders the engine turned down were not meant to wait; the rest of the queue lets questions go first.
+    if (!holds && !this.swapping && (this.undelivered.size > 0 || (unit.queue.length > 0 && !this.standing))) return this.releaseQueue()
+
+    if (kind) {
+      const wording = describeEnding(kind, unit, { error: turn.error, ask, closing: text, held: unit.queue.length })
+      host.loops.close((loop) => loop.unitId === this.id && supersededBy(kind).includes(loop.kind) && loop.openedAt < turn.startedAt, {
+        how: 'resolved', by: 'agent', note: 'A newer turn has ended since',
+      })
+      if (covered) this.unreported = turn
+      else {
+        if (kind === 'report' || kind === 'reply') this.reported = { turn, kind, at: host.now() }
+        this.openLoop(kind, wording)
       }
-      this.reported = { turn, kind, at: this.host.now() }
     }
-    this.openLoop(kind, wording)
+    this.update(true)
   }
 
   /**
@@ -715,14 +765,13 @@ export class UnitActor {
       if (this.disposed || this.busy || this.failed || this.unit.requests.length > 0 || this.answering.size > 0) return
       const { unreported } = this
       this.unreported = undefined
-      const broken = this.host.loops.byKey(loopKey.unit('error', this.id)) !== undefined
-      if (this.unit.queue.length > 0 && !broken) this.releaseQueue()
-      else if (unreported) this.openEnding(unreported)
-      this.update(true)
+      if (unreported) this.conclude(unreported)
+      else if (this.unit.queue.length > 0 && !this.held) this.releaseQueue()
     }, this.host.timeouts.grace)
   }
 
   private openLoop(kind: 'error' | 'unfinished' | 'reply' | 'report' | 'stalled', wording: Wording): void {
+    if (HOLDS_QUEUE.includes(kind)) this.held = true
     this.host.loops.open({ key: loopKey.unit(kind, this.id), kind, cityId: this.unit.cityId, unitId: this.id, ...wording }, { news: true })
     this.host.changed(true)
   }
@@ -895,10 +944,16 @@ export class UnitActor {
       const quit = gone.promise.then(() => Promise.reject(new Error(`${engine} quit before the answer arrived.`)))
       await guard(() => Promise.race([session.respond(requestId, response), quit]), host.timeouts.respond, `${engine} did not take the answer.`)
     } catch (error) {
+      if (this.resolved.has(requestId) && !this.disposed) {
+        // The request went with the answer, but what the answer was to set off has failed.
+        if (remark) this.notice('info', remark, `${DECISION_PREFIX}${randomUUID()}`)
+        this.openLoop('error', describeLostAnswer(unit, request, note, messageOf(error)))
+        throw error
+      }
       if (epoch !== this.epoch) throw error
       // If the engine moved on by itself there is nothing left to answer.
       if (!unit.requests.some((other) => other.id === requestId)) return
-      if (request.standing && (error instanceof TimeoutError || this.refused.has(requestId))) await this.giveUpOn(request, messageOf(error))
+      if (request.standing && (error instanceof TimeoutError || this.refused.has(requestId))) await this.giveUpOn(request, note, messageOf(error))
       else this.refused.add(requestId)
       throw error
     } finally {
@@ -916,13 +971,10 @@ export class UnitActor {
    * A blocking request ends with its turn, which the user can always interrupt. A standing one has no such way
    * out, so when the engine keeps failing to take the answer, the request makes way for an error.
    */
-  private async giveUpOn(request: PendingRequest, error: string): Promise<void> {
+  private async giveUpOn(request: PendingRequest, note: string, error: string): Promise<void> {
     if (this.turn) {
       this.dismiss(request.id)
-      this.openLoop('error', {
-        title: `${this.unit.name} did not get your answer: ${excerpt(error, 100)}`,
-        detail: `It was waiting for ${describeWait(request)}. Tell it with your next order.`,
-      })
+      this.openLoop('error', describeLostAnswer(this.unit, request, note, error))
       return
     }
     const waits = this.waits()
@@ -941,7 +993,7 @@ export class UnitActor {
       this.turn = undefined
       await this.dropSession()
       this.record({ op: 'upsert', item: { id: randomUUID(), at: this.host.now(), type: 'turn-end', outcome: 'interrupted' } })
-      this.afterTurn({ outcome: 'interrupted', byUser: true, from: this.transcript.length })
+      this.afterTurn({ outcome: 'interrupted', byUser: true, startedAt: this.host.now(), from: this.transcript.length })
       return
     }
     await this.stopTurn()
@@ -983,6 +1035,7 @@ export class UnitActor {
   async act(actionId: string, args: Record<string, string | boolean>): Promise<ActionResult> {
     const { unit, host } = this
     if (this.swapping) throw new Error(`${unit.name} is changing engines.`)
+    this.requireSession()
     let session: EngineSession
     try {
       session = await this.ensureSession()
@@ -995,7 +1048,11 @@ export class UnitActor {
       if (action?.needsIdle && this.busy) throw new Error(`${action.label} has to wait until ${unit.name} is done.`)
     }
     const result = await guard(() => session.act(actionId, args), host.timeouts.act, 'That took too long.')
-    if (result.rewoundToItemId !== undefined) this.rewind(result.rewoundToItemId)
+    if (result.rewoundToItemId !== undefined) {
+      this.rewind(result.rewoundToItemId)
+      // Before the first message there is no conversation, and the old one must not come back.
+      if (this.session === session) this.tenure.sessionId = session.sessionId
+    }
     return result
   }
 
@@ -1033,21 +1090,46 @@ export class UnitActor {
 
   /**
    * For the engine's own terminal interface. Two processes writing one session would tear it apart, so an idle
-   * session is let go first and picked up again, terminal work included, with the next order.
+   * session is let go first and picked up again, terminal work included, once the terminal has closed.
    */
   async terminalCommand() {
     const { unit, host } = this
+    // Switching back and forth opens one while the process of the last is still on its way out.
+    if (this.terminal) await Promise.race([this.terminal.promise, sleep(host.timeouts.close)])
+    this.requireSession()
     if (this.busy) throw new Error(`${unit.name} is busy. Interrupt it or wait until it is done, then open the terminal.`)
     if (this.standing) throw new Error(`${unit.name} is waiting for ${describeWait(unit.requests[0]!)}. Deal with that first, then open the terminal.`)
-    await this.dropSession()
-    this.update()
-    const adapter = host.adapter(unit.engine)
-    const command = await guard(
-      () => adapter.terminalCommand({ cwd: unit.cwd, ...(this.tenure.sessionId ? { sessionId: this.tenure.sessionId } : {}) }),
-      host.timeouts.query,
-      `${adapter.name} did not answer.`,
-    )
-    return { ...command, cwd: unit.cwd }
+    if (this.helper) throw new Error(`${unit.name}'s helper ${this.helper.name} is still working, and the terminal would stop it. Wait until it is done.`)
+    this.terminal = deferred()
+    unit.inTerminal = true
+    this.update(true)
+    try {
+      await this.dropSession()
+      const adapter = host.adapter(unit.engine)
+      const command = await guard(
+        () => adapter.terminalCommand({ cwd: unit.cwd, ...(this.tenure.sessionId ? { sessionId: this.tenure.sessionId } : {}) }),
+        host.timeouts.query,
+        `${adapter.name} did not answer.`,
+      )
+      return { ...command, cwd: unit.cwd }
+    } catch (error) {
+      this.terminalClosed()
+      throw error
+    }
+  }
+
+  /** The terminal's process is gone, or never came to be. */
+  terminalClosed(): void {
+    if (!this.terminal) return
+    this.terminal.resolve()
+    this.terminal = undefined
+    delete this.unit.inTerminal
+    if (this.unit.queue.length > 0 && !this.held) this.releaseQueue()
+    this.update(true)
+  }
+
+  private requireSession(): void {
+    if (this.unit.inTerminal) throw new Error(`${this.unit.name} is open in its own terminal. Close that first.`)
   }
 
   /* ------------------------------------------------------------ swap */
@@ -1059,12 +1141,14 @@ export class UnitActor {
   async swap(target: EngineId, config: Partial<UnitConfig> | undefined, carryOn: boolean): Promise<void> {
     const { unit, host } = this
     if (this.swapping) throw new Error(`${unit.name} is already changing engines.`)
+    this.requireSession()
     const to = host.adapter(target)
     const from = { name: host.engineName(unit.engine) }
     const wasBusy = this.busy || unit.requests.length > 0
     const inFlight = this.turn || unit.requests.length > 0 ? this.describeWork() : undefined
     const queued = new Set(this.outbox.map((order) => order.id))
     this.swapping = true
+    this.held = true
     this.update()
     try {
       if (this.turn) await this.stopTurn()
@@ -1082,14 +1166,7 @@ export class UnitActor {
       const tenures = [...unit.tenures.slice(0, -1), { ...this.tenure, endedAt: now, lastItemId: seen }]
       const earlier = target === unit.engine ? undefined : tenures.findLast((tenure) => tenure.engine === target && tenure.sessionId)
       const missed = earlier?.lastItemId === undefined ? undefined : this.transcript.after(earlier.lastItemId)
-      const state = await survey(unit.cwd).catch(() => undefined)
-      const commits = state ? await recentCommits(unit.cwd, 5) : []
-      const brief = (items: readonly TranscriptItem[], resuming: boolean): string =>
-        writeBrief({
-          items: items.filter((item) => !queued.has(item.id) && !this.outbox.some((order) => order.id === item.id)),
-          from: from.name, resuming, cwd: unit.cwd, objective: unit.objective, todos: unit.todos, inFlight,
-          ...(state ? { git: { survey: state, commits } } : {}),
-        })
+      const git = await this.gitState()
 
       unit.engine = target
       unit.config = mergeConfig({ stance: unit.config.stance }, config ?? {})
@@ -1110,6 +1187,8 @@ export class UnitActor {
           await start()
         }
         if (this.disposed) throw new Error(`${unit.name} was disbanded.`)
+        // An engine that lost the old session may begin a new one without a word.
+        if (this.tenure.sessionId !== earlier?.sessionId) resuming = false
       } catch (error) {
         await this.dropSession()
         Object.assign(unit, before)
@@ -1123,8 +1202,9 @@ export class UnitActor {
         throw new Error(`${unit.name} stays with ${from.name}: ${to.name} could not take over. ${reason}`)
       }
 
-      const text = brief(missed && resuming ? missed : this.transcript.all(), resuming)
-      this.record({ op: 'upsert', item: { id: randomUUID(), at: host.now(), type: 'handoff', from: before.engine, to: target, brief: text } })
+      const items = this.unsent(missed && resuming ? missed : this.transcript.all()).filter((item) => !queued.has(item.id))
+      const text = this.writeBrief(items, { from: from.name, resuming, inFlight, git })
+      this.handOver(before.engine, text)
       const news = !resuming || missed!.some((item) => item.type !== 'handoff')
       this.brief = news ? { text, since: resuming ? earlier?.lastItemId : undefined } : undefined
       this.beforeSwap = undefined
@@ -1141,6 +1221,26 @@ export class UnitActor {
     }
     if (carryOn) this.order(CARRY_ON, undefined, 'text', 'steer')
     else if (this.undelivered.size > 0) this.releaseQueue()
+  }
+
+  private async gitState(): Promise<{ survey: Survey; commits: string[] } | undefined> {
+    const { cwd } = this.unit
+    const found = await survey(cwd).catch(() => undefined)
+    return found && { survey: found, commits: await recentCommits(cwd, 5) }
+  }
+
+  /** Without the orders that are still to come. */
+  private unsent(items: readonly TranscriptItem[]): TranscriptItem[] {
+    return items.filter((item) => !this.outbox.some((order) => order.id === item.id))
+  }
+
+  private writeBrief(items: readonly TranscriptItem[], context: Pick<BriefInput, 'from' | 'resuming' | 'inFlight' | 'git'>): string {
+    const { cwd, objective, todos } = this.unit
+    return writeBrief({ items, cwd, objective, todos, ...context })
+  }
+
+  private handOver(from: EngineId, brief: string): void {
+    this.record({ op: 'upsert', item: { id: randomUUID(), at: this.host.now(), type: 'handoff', from, to: this.unit.engine, brief } })
   }
 
   private describeWork(): string {
@@ -1178,6 +1278,8 @@ export class UnitActor {
     await this.dropSession()
   }
 }
+
+const sameConfig = (a: UnitConfig, b: UnitConfig): boolean => a.stance === b.stance && a.model === b.model && a.effort === b.effort
 
 /** An explicit `undefined` for model or effort goes back to the engine's default. */
 export function mergeConfig(current: UnitConfig, patch: Partial<UnitConfig>): UnitConfig {

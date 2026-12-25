@@ -69,6 +69,29 @@ describe.each(['restart', 'crash'] as const)('after a %s', (how) => {
     expect(bench.codex.last.texts).toEqual(['Paint it blue'])
   })
 
+  it('a helper that was still working is not lost silently', async () => {
+    let bench = await Bench.start()
+    const { id, session } = await bench.working()
+    session.emit({ type: 'escort', escort: { id: 'e', name: 'Scout', task: 'long test run', status: 'working', startedAt: 0 } })
+    session.finish('Scout goes on.')
+    await bench.do({ type: 'loop.close', loopId: bench.loops()[0]!.id })
+    bench = await again(bench)
+    expect(bench.loops(id)).toMatchObject([{ kind: 'error', title: "Ada's helper Scout was still working when Hexarch closed" }])
+  })
+
+  it('no unit is in a terminal, and what was ordered meanwhile is not forgotten', async () => {
+    let bench = await Bench.start()
+    const { id, session } = await bench.working()
+    session.finish('Done.')
+    await bench.realm.terminalCommand(id)
+    await bench.order(id, 'Paint it blue')
+    bench = await again(bench)
+    expect(bench.unit(id)).not.toHaveProperty('inTerminal')
+    expect(bench.kinds(id)).toContain('error')
+    await bench.order(id, '')
+    await until(() => bench.claude.last.texts[0] === 'Paint it blue')
+  })
+
   it('a brief that was not sent yet still is', async () => {
     let bench = await Bench.start()
     const { id, session } = await bench.working('Old wish')
@@ -144,4 +167,45 @@ it('closes sessions and engines, even stubborn ones, and refuses commands afterw
   expect(session.closed).toBe(true)
   expect(bench.claude.disposed).toBe(true)
   expect(await bench.fails({ type: 'turn.end' })).toMatch(/closing/)
+})
+
+describe('an id the session only gets while it is closed', () => {
+  const start = async () => {
+    const bench = await Bench.start()
+    const { id, session } = await bench.working()
+    session.finish('Done.')
+    session.onClose = async () => {
+      await pause(10)
+      session.emit({ type: 'session', sessionId: 'without the rewound part' })
+      session.finish('ghost')
+    }
+    return { bench, id }
+  }
+
+  it('is what the terminal and the next session resume', async () => {
+    const { bench, id } = await start()
+    expect(await bench.realm.terminalCommand(id)).toMatchObject({ args: ['--resume', 'without the rewound part'] })
+    expect(JSON.stringify(await bench.transcript(id))).not.toContain('ghost')
+  })
+
+  it('survives quitting', async () => {
+    const { bench, id } = await start()
+    await bench.restart()
+    expect(bench.unit(id).tenures).toMatchObject([{ sessionId: 'without the rewound part' }])
+  })
+})
+
+it('nothing is resumed after rewinding to before the first message', async () => {
+  const bench = await Bench.start()
+  const { id, session } = await bench.working()
+  session.finish('Done.')
+  session.onAct = async () => {
+    session.sessionId = undefined
+    return { rewoundToItemId: session.sent[0]!.id }
+  }
+  await bench.do({ type: 'unit.act', unitId: id, actionId: 'rewind' })
+  await bench.restart()
+  await bench.order(id, 'afresh')
+  await until(() => bench.claude.sessions.length === 2 && bench.claude.last.sent.length === 1)
+  expect(bench.claude.last.options.resume).toBeUndefined()
 })

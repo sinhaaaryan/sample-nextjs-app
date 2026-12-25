@@ -7,14 +7,14 @@ import { realmCommandSchema } from '@shared/commands'
 import type { EngineAdapter } from '@shared/engine'
 import { hexEquals } from '@shared/hex'
 import type {
-  City, EngineId, EngineStatus, FileDiff, Hex, Loop, OrderSource, PastSession, QueuedOrder, RealmSnapshot, Settings,
+  City, EngineId, EngineStatus, Hex, Loop, OrderSource, PastSession, QueuedOrder, RealmSnapshot, Settings,
   TranscriptItem, TranscriptOp, TurnRecord, Unit,
 } from '@shared/types'
 import { excerpt } from '@shared/util'
 import { guard, messageOf } from './async'
 import { describeChanges, describeWait } from './describe'
 import { FileIndex } from './files'
-import { addWorktree, commitAll, countTracked, diff, retireWorktree, survey } from './git'
+import { addWorktree, commitAll, countTracked, retireWorktree, review, survey } from './git'
 import { LoopBook, loopKey, type Resolution } from './loops'
 import { isNameTaken, pickName, slug } from './names'
 import { placeCity, placeUnit } from './placement'
@@ -151,7 +151,7 @@ export class Realm {
     const handlers: { [K in RealmQuery]: (args: RealmQueries[K]['args']) => Promise<RealmQueries[K]['result']> } = {
       transcript: ({ unitId }) => this.actor(unitId).items(() => this.sendTranscripts(unitId)),
       features: (of) => this.featuresOf(of),
-      diff: ({ cityId, unitId }) => this.diffOf(cityId, unitId),
+      diff: async ({ cityId, unitId }) => review(this.dirFor(cityId, unitId)),
       pastSessions: ({ cityId }) => this.pastSessions(this.city(cityId)),
       files: ({ cityId, unitId, query }) => this.files.query(this.dirFor(cityId, unitId), query),
       ledger: async () => structuredClone({
@@ -177,6 +177,11 @@ export class Realm {
     return this.actor(unitId).terminalCommand()
   }
 
+  /** To be called once the process started from `terminalCommand` is gone, or could not be started. */
+  terminalClosed(unitId: string): void {
+    if (!this.closing) this.units.get(unitId)?.terminalClosed()
+  }
+
   close(): Promise<void> {
     this.closing ??= (async () => {
       clearInterval(this.ticker)
@@ -187,6 +192,9 @@ export class Realm {
       this.store.save(() => state, true)
       await this.store.flush()
       await Promise.all([...this.units.values()].map((actor) => actor.dispose()))
+      // Closing may have given a session a new id, which `state` shares with its unit.
+      this.store.save(() => state, true)
+      await this.store.flush()
       await Promise.all(
         [...this.adapters.values()].map((adapter) =>
           guard(() => adapter.dispose(), this.timeouts.close, 'timed out').catch((error) => this.log(`Closing ${adapter.name}: ${messageOf(error)}`)),
@@ -224,6 +232,7 @@ export class Realm {
       }
       case 'city.commit': {
         const dir = this.dirFor(command.cityId, command.unitId)
+        await this.requireSeen(dir, command.state)
         await commitAll(dir, command.message)
         this.closeLoop(loopKey.changes(dir), { how: 'committed', by: 'you', note: excerpt(command.message) })
         await this.survey(dir)
@@ -391,8 +400,7 @@ export class Realm {
     if (unit.worktree) return unit.cwd
     const city = this.cities.find((other) => other.id === unit.cityId)
     if (!city) return unit.cwd
-    const inside = relative(city.path, unit.cwd)
-    return inside.startsWith('..') || isAbsolute(inside) ? unit.cwd : city.path
+    return contains(city.path, unit.cwd) ? city.path : unit.cwd
   }
 
   private dirFor(cityId: string, unitId?: string): string {
@@ -407,8 +415,15 @@ export class Realm {
     return new Set([city.path, ...this.unitsOf(city).map(({ unit }) => this.dirOf(unit))])
   }
 
-  private async diffOf(cityId: string, unitId?: string): Promise<FileDiff[]> {
-    return diff(this.dirFor(cityId, unitId))
+  /** Keeps a commit from taking in work the user has not seen. */
+  private async requireSeen(dir: string, state: string | undefined): Promise<void> {
+    if (state === undefined) {
+      const worker = [...this.units.values()].find((actor) => (actor.busy || actor.helper) && contains(dir, actor.unit.cwd))
+      if (worker) throw new Error(`${worker.unit.name} is still working there. Look at the changes first, or wait until it is done.`)
+      return
+    }
+    const found = await survey(dir)
+    if (found && found.fingerprint !== state) throw new Error('The changes have moved on since you looked. Check them again.')
   }
 
   /**
@@ -927,6 +942,7 @@ export class Realm {
     const { unit } = stored
     const { requests, name } = unit
     const doing = unit.activity
+    const helper = unit.escorts.find((escort) => escort.status === 'working')
     const waitingToStart = unit.queue.find((order) => stored.undelivered.includes(order.id))
     unit.requests = []
     unit.activity = ''
@@ -937,7 +953,7 @@ export class Realm {
     this.loops.close((loop) => loop.unitId === unit.id && (loop.requestId !== undefined || loop.kind === 'stalled'), {
       how: 'resolved', by: 'agent', note: 'Hexarch was closed',
     })
-    if (!stored.busy && requests.length === 0) return false
+    if (!stored.busy && requests.length === 0 && !helper) return false
     const about = unit.objective ? ` It was working on: ${unit.objective}.` : ''
     const queued = unit.queue.length > 0 ? ` ${unit.queue.length} queued ${unit.queue.length === 1 ? 'order is' : 'orders are'} kept.` : ''
     const resume = ' Its session is kept: give it an order, such as "carry on", and it resumes where it was.'
@@ -949,13 +965,18 @@ export class Realm {
           ? `${name} was waiting for ${waits[0]}${waits.length > 1 ? ` and ${waits.length - 1} more` : ''} when Hexarch closed`
           : waitingToStart
             ? `${name} had not started yet when Hexarch closed: ${excerpt(waitingToStart.text)}`
-            : `${name} was still working when Hexarch closed`,
+            : `${name}${stored.busy || !helper ? '' : `'s helper ${helper.name}`} was still working when Hexarch closed`,
         detail: `${waits.length > 1 ? `It was waiting for ${waits.join('; ')}.` : doing ? `Last seen: ${doing}.` : ''}${about}${queued}${resume}`.trim(),
       },
       { news: true },
     )
     return true
   }
+}
+
+function contains(dir: string, path: string): boolean {
+  const inside = relative(dir, path)
+  return !inside.startsWith('..') && !isAbsolute(inside)
 }
 
 const isDirectory = (path: string): Promise<boolean> => stat(path).then((s) => s.isDirectory(), () => false)
