@@ -2,7 +2,7 @@ import type { Loop } from '@shared/types'
 import { useMemo, useState } from 'react'
 import { currentLoops, dispatch, focusLoop, useRealm } from '../store'
 import { age, LOOP_LABEL, plural, WEIGHT_LABEL } from './lib/format'
-import { loopHeadline, needing } from './lib/loops'
+import { loopHeadline, loopSubtitle, needing } from './lib/loops'
 import './loopstack.css'
 import { useNow } from './ui/hooks'
 import { Icon } from './ui/Icon'
@@ -35,7 +35,7 @@ export function LoopStack() {
               <LoopBadge loop={loop} />
               <span className="loop-text">
                 <span className="loop-headline">{loopHeadline(loop, snapshot)}</span>
-                <span className="loop-title ellipsis">{loop.title}</span>
+                <span className="loop-title ellipsis">{loopSubtitle(loop, snapshot)}</span>
               </span>
               <span className="loop-age num">{age(loop.openedAt, now)}</span>
             </button>

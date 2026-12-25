@@ -50,6 +50,14 @@ export function loopHeadline(loop: Loop, names: Names): string {
   }
 }
 
+/** The loop's own line without the name the headline above it already says. */
+export function loopSubtitle(loop: Loop, names: Names): string {
+  const who = loopOwner(loop, names)
+  if (!loop.title.startsWith(`${who} `)) return loop.title
+  const rest = loop.title.slice(who.length + 1).replace(/^(asks|has a plan ready|finished): /, '')
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
 export const possessive = (name: string): string => (/s$/i.test(name) ? `${name}’` : `${name}’s`)
 
 /**

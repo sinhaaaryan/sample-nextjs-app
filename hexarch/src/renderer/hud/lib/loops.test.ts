@@ -1,7 +1,7 @@
 import type { Loop, PendingRequest } from '@shared/types'
 import { describe, expect, it } from 'vitest'
 import { aLoop, aRealm, aUnit } from './fixtures'
-import { afterAnswer, loopHeadline, openLoops, seenLongEnough, settles, stepLoop, turnButton } from './loops'
+import { afterAnswer, loopHeadline, loopSubtitle, openLoops, seenLongEnough, settles, stepLoop, turnButton } from './loops'
 
 const units = ['ada', 'kepler', 'iris', 'bohr'].map((id) => aUnit(id))
 const ask = aLoop('ask', 'permission', 'ada')
@@ -64,6 +64,12 @@ describe('the walk', () => {
     expect(openLoops([ask, { ...plan, state: 'snoozed' }, report], new Set(['report']))).toEqual([ask])
   })
   it('names a city loop after its city', () => expect(loopHeadline(chore, realm)).toBe('Uncommitted work: web'))
+  it('does not say the name again under the headline', () => {
+    const line = (title: string) => loopSubtitle({ ...ask, title }, realm)
+    expect(line('Ada wants to run npm test')).toBe('Wants to run npm test')
+    expect(line('Ada asks: which one?')).toBe('Which one?')
+    expect(line('Adamant refactor')).toBe('Adamant refactor')
+  })
 })
 
 it('takes no answer to a card that has not been on screen for a moment', () => {

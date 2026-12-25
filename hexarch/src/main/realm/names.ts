@@ -6,9 +6,9 @@ export const NAME_POOL: readonly string[] = [
   'Ada', 'Akbar', 'Amelia', 'Babbage', 'Bolivar', 'Boudica', 'Brunel', 'Curie', 'Cyrus', 'Darwin', 'Dido',
   'Edison', 'Faraday', 'Fermi', 'Florence', 'Gagarin', 'Galileo', 'Hannibal', 'Humboldt', 'Hypatia', 'Imhotep',
   'Isabel', 'Juana', 'Kepler', 'Kublai', 'Leif', 'Lincoln', 'Livia', 'Magellan', 'Mansa', 'Mendel',
-  'Moctezuma', 'Nefertiti', 'Newton', 'Nobel', 'Nzinga', 'Olga', 'Orellana', 'Pachacuti', 'Pascal', 'Pericles', 'Ramses',
+  'Nefertiti', 'Newton', 'Nobel', 'Olga', 'Pascal', 'Pericles', 'Ramses',
   'Rosalind', 'Rumi', 'Saladin', 'Sejong', 'Shaka', 'Suleiman', 'Tamar', 'Tesla', 'Tokugawa', 'Trajan',
-  'Turing', 'Tycho', 'Victoria', 'Wangari', 'Xerxes', 'Zenobia', 'Zheng',
+  'Turing', 'Tycho', 'Victoria', 'Wangari', 'Xerxes', 'Zenobia',
 ]
 
 const fold = (name: string): string => name.trim().toLowerCase()
