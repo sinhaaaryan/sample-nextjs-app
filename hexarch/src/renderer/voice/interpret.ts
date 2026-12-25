@@ -679,7 +679,7 @@ class Interpreter {
       for (const unit of units) commands.push({ type: 'unit.order', unitId: unit.id, text: next.text, via: 'text', whenBusy: 'steer' })
       lines.push(`Then: ${excerpt(next.text, 160)}`)
     }
-    const say = `${lines.join('. ')}.`
+    const say = lines.map((line) => (/[.?!…]$/.test(line) ? line : `${line}.`)).join(' ')
     return commands.length > 0 ? this.commands(commands, say) : this.answer(say)
   }
 

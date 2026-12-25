@@ -30,7 +30,7 @@
 .c-tool[data-status='failed'] .c-line > svg, .c-tool[data-status='denied'] .c-line > svg { color: var(--fail); }
 .c-detail { display: grid; gap: 7px; padding: 4px 0 7px 26px; min-width: 0; }
 .c-detail > * { min-width: 0; }
-.c-thinking { padding: 3px 0 6px 25px; color: var(--ivory-dim); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+.c-thinking { padding: 3px 0 6px 25px; color: var(--ivory-dim); font-style: italic; overflow-wrap: anywhere; }
 .c-plan { padding: 8px 12px; border: var(--hairline); border-radius: var(--radius); }
 .c-notice { padding: 3px 10px; border-left: 2px solid var(--ink-600); color: var(--ivory-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .c-notice[data-level='warning'] { border-color: var(--brass-400); }

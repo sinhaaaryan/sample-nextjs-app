@@ -518,6 +518,9 @@ describe('everything else', () => {
     expect(vocabulary({ snapshot: realm(), selectedUnitId: 'euler' }).slice(0, 2)).toEqual(['Euler', 'Ada']))
 })
 
+test('an order is read back with one full stop', () =>
+  expect(ask('Switch Ada to Codex and fix the refund bug.')).toMatchObject({ say: 'Switch Ada from Claude to Codex. Then: fix the refund bug.' }))
+
 describe('the README examples', () => {
   table([
     ['Ada, run the tests', 'ada: run the tests'],

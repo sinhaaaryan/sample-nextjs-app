@@ -115,7 +115,7 @@ const ItemRow = memo(function ItemRow({ item }: { item: TranscriptItem }) {
       )
     case 'assistant':
       return <div className="c-assistant"><Markdown text={item.text} streaming={item.streaming} />{item.streaming && <span className="caret" aria-hidden="true" />}</div>
-    case 'thinking': return <Fold id={item.id} label={item.streaming ? 'Thinking' : 'Thought'} busy={item.streaming} preview={item.text}><div className="c-thinking selectable">{item.text}</div></Fold>
+    case 'thinking': return <Fold id={item.id} label={item.streaming ? 'Thinking' : 'Thought'} busy={item.streaming} preview={item.text.replaceAll('**', '')}><div className="c-thinking selectable"><Markdown text={item.text} streaming={item.streaming} /></div></Fold>
     case 'tool': return <ToolRow item={item} />
     case 'plan': return <div className="c-plan"><p className="c-who">Plan</p><Markdown text={item.text} /></div>
     case 'notice': return <p className="c-notice selectable" data-level={item.level}>{item.text}</p>
