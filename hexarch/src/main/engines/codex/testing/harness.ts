@@ -175,12 +175,16 @@ export class TestUnit {
       case 'turn-ended':
         if (!this.working) this.violations.push('turn-ended without a turn')
         this.ended++
+        for (const request of this.requests.values()) {
+          if (!request.standing && !request.escortId) this.violations.push(`${request.kind} request open after the turn`)
+        }
         for (const item of this.items.values()) {
           if ('streaming' in item && item.streaming && !item.escortId) this.violations.push(`${item.id} still streaming after the turn`)
         }
         break
       case 'request':
         this.requests.set(event.request.id, event.request)
+        if (event.request.standing && !this.working) this.violations.push('standing request announced after its turn')
         break
       case 'request-resolved':
         if (!this.requests.delete(event.requestId)) this.violations.push('unknown request resolved')

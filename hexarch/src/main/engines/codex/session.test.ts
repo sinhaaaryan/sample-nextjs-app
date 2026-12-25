@@ -118,6 +118,49 @@ describe('turns', () => {
     await expect(order()).rejects.toThrow('closed')
   })
 
+  describe('standing requests', () => {
+    const outline = () => events.flatMap((event) => (event.type === 'request' ? [event.request.kind] : event.type === 'request-resolved' ? ['resolved'] : event.type === 'turn-started' ? ['start'] : event.type === 'turn-ended' ? ['end'] : []))
+    const ask = (id: string) => server.tell('item/completed', { item: { type: 'agentMessage', id, text: 'Hm', questions: [{ title: id }] } })
+
+    beforeEach(async () => {
+      let next = 1
+      server.answers['turn/start'] = () => ({ turn: { id: String(next++) } })
+      await session.configure({ stance: 'plan' })
+      await order()
+    })
+
+    it('offers a plan before the end of its turn, until something else is ordered', async () => {
+      server.tell('item/completed', { item: { type: 'plan', id: 'p', text: 'Plan' } })
+      server.completed('1')
+      expect(events.find((event) => event.type === 'request')).toMatchObject({ request: { kind: 'plan', standing: true } })
+      await order('no')
+      expect(outline()).toEqual(['start', 'plan', 'end', 'resolved', 'start'])
+    })
+
+    it('drops a plan offered while the next order was already on its way', async () => {
+      server.answers['turn/steer'] = () => {
+        server.tell('item/completed', { item: { type: 'plan', id: 'p', text: 'Plan' } })
+        server.completed('1')
+        throw new RpcError(-32600, 'no active turn to steer')
+      }
+      await order('more')
+      expect(outline()).toEqual(['start', 'plan', 'end', 'resolved', 'start'])
+    })
+
+    it('keeps a question open while another one is answered', async () => {
+      ask('a')
+      ask('b')
+      server.completed('1')
+      const first = events.find((event) => event.type === 'request')
+      if (first?.type !== 'request') throw new Error('No request')
+      expect(first.request.standing).toBe(true)
+      await session.respond(first.request.id, { answers: { 0: 'yes' } })
+      expect(outline()).toEqual(['start', 'question', 'question', 'end', 'resolved', 'start'])
+      await order()
+      expect(outline().at(-1)).toBe('resolved')
+    })
+  })
+
   it('refuses requests it cannot present', () => {
     server.handler.onRequest(8, 'item/tool/call', { threadId: 't' }, 't')
     expect(server.refused).toEqual([8])

@@ -34,7 +34,7 @@ interface PendingEntry {
   threadId: string
   /** Set for requests of the server; unset for those this adapter raises itself. */
   rpcId?: RequestId
-  /** Raised by the adapter: stays open after its turn, and any new order settles it. */
+  /** Raised by the adapter, always as a standing request: any new order settles it. */
   respond?(response: RequestResponse): Promise<void>
   open?: OpenRequest
 }
@@ -172,6 +172,8 @@ export class CodexSession implements EngineSession, ThreadHandler {
   send(input: OrderInput): Promise<void> {
     this.settleOwnRequests()
     return this.inOrder(async () => {
+      // More may have been raised while earlier orders were on their way.
+      this.settleOwnRequests()
       if (await runSlashCommand(this, input.text)) return
       await this.deliver(toUserInput(input), input.id)
     })
@@ -204,6 +206,8 @@ export class CodexSession implements EngineSession, ThreadHandler {
         // It ended while the message was on its way. Its end is reported first, then a new turn starts.
         await within(running.ended, TURN_END_WAIT_MS)
         if (this.turn === running) this.endTurn('completed')
+        // The message replaces the plan offered at that end. A question may still want its own answer.
+        this.settleOwnRequests('plan')
       }
     }
     this.assertOpen()
@@ -397,9 +401,9 @@ export class CodexSession implements EngineSession, ThreadHandler {
     for (const [id, entry] of this.requests) {
       if (entry.threadId === this.threadId && (!entry.respond || outcome !== 'completed')) this.resolveRequest(id)
     }
+    if (turn.plan && outcome === 'completed' && this.config.stance === 'plan') this.offerPlan(turn.plan)
     this.emit({ type: 'turn-ended', outcome, ...(error ? { error } : {}), durationMs: durationMs ?? Date.now() - turn.startedAt })
     turn.end()
-    if (turn.plan && outcome === 'completed' && this.config.stance === 'plan') this.offerPlan(turn.plan)
   }
 
   /* -------------------------------------------------- server messages */
@@ -552,8 +556,8 @@ export class CodexSession implements EngineSession, ThreadHandler {
     for (const [id, entry] of this.requests) if (entry.rpcId === rpcId) this.resolveRequest(id)
   }
 
-  private settleOwnRequests(): void {
-    for (const [id, entry] of this.requests) if (entry.respond) this.resolveRequest(id)
+  private settleOwnRequests(kind?: PendingRequest['kind']): void {
+    for (const [id, entry] of this.requests) if (entry.respond && (!kind || entry.request.kind === kind)) this.resolveRequest(id)
   }
 
   /** Codex writes its plan and stops; what to do with it is left to the client. */
@@ -569,6 +573,7 @@ export class CodexSession implements EngineSession, ThreadHandler {
       request: {
         id: randomUUID(),
         createdAt: Date.now(),
+        standing: true,
         kind: 'plan',
         title: 'Plan ready',
         plan,
@@ -598,7 +603,7 @@ export class CodexSession implements EngineSession, ThreadHandler {
     }))
     this.addRequest({
       threadId: this.threadId,
-      request: { id: randomUUID(), createdAt: Date.now(), kind: 'question', title: questionTitle(questions), questions },
+      request: { id: randomUUID(), createdAt: Date.now(), standing: true, kind: 'question', title: questionTitle(questions), questions },
       respond: async ({ answers, message }) => {
         const given = questions.map(({ id, text }) => ({ text, answer: toList(answers?.[id]).join(', ') })).filter(({ answer }) => answer)
         const lines = given.length === 1 && questions.length === 1 ? [given[0]?.answer] : given.map(({ text, answer }) => `${text}\n${answer}`)

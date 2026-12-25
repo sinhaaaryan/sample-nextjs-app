@@ -321,7 +321,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
             { value: 'apiKey', label: 'API key' },
           ],
         },
-        { name: 'apiKey', label: 'API key', type: 'text', placeholder: 'Only for signing in with an API key' },
+        { name: 'apiKey', label: 'API key', type: 'secret', placeholder: 'Only for signing in with an API key' },
       ],
       uses: ['account/login/start'],
       run: signIn,
