@@ -150,10 +150,13 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps, sdk: ClaudeSdk = re
       return (await sdk.history(sessionId, cwd)).items
     },
 
-    async terminalCommand({ sessionId }) {
+    async terminalCommand({ sessionId, cwd }) {
       const [file, shell] = await Promise.all([deps.resolveBinary(), deps.env()])
       if (!file) throw new Error(MISSING)
-      return { file, args: sessionId ? ['--resume', sessionId] : [], env: terminalEnv(shell) }
+      shareConfigDir(shell)
+      // One that was given an id but no message yet cannot be resumed, only begun.
+      const begun = sessionId && (await sdk.getSessionInfo(sessionId, { dir: cwd }).catch(() => true))
+      return { file, args: sessionId ? [begun ? '--resume' : '--session-id', sessionId] : [], env: terminalEnv(shell) }
     },
 
     async dispose() {

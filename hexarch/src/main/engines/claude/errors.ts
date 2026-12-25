@@ -4,6 +4,8 @@ export const INSTALL_COMMAND = 'curl -fsSL https://claude.ai/install.sh | bash'
 export const LOGIN_COMMAND = 'claude auth login'
 export const MISSING = `Claude Code is not installed, or not where Hexarch looks for it. Install it with: ${INSTALL_COMMAND}`
 
+export const GONE = 'Claude Code no longer has this conversation on disk, so it cannot be resumed.'
+
 const SIGN_IN = `Claude Code is not signed in, or the sign-in has expired. Run \`${LOGIN_COMMAND}\` in a terminal (or /login in Claude Code), then try again.`
 
 const EXPLANATIONS: Partial<Record<SDKAssistantMessageError, string>> = {
@@ -39,7 +41,7 @@ export function describeCrash(error: unknown, stderr = ''): string {
   const text = [error instanceof Error ? error.message : error ? String(error) : '', stderr].join('\n')
   if (/unknown option/i.test(text)) return 'This version of Claude Code is too old for Hexarch. Run `claude update`, then try again.'
   if (/working directory does not exist/i.test(text)) return 'The project folder no longer exists.'
-  if (/No conversation found/i.test(text)) return 'Claude Code no longer has this conversation on disk, so it cannot be resumed.'
+  if (/No conversation found/i.test(text)) return GONE
   if (/native binary (not found|at)/i.test(text)) return MISSING
   const message = text.trim().replace(/^Claude Code returned an error result: /, '')
   return message ? describeApiError(undefined, message) : 'Claude Code stopped unexpectedly.'

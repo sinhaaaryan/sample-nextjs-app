@@ -1,7 +1,7 @@
 import { isAbsolute, relative } from 'node:path'
-import { structuredPatch } from 'diff'
 import type { FileDiff, ToolKind } from '@shared/types'
-import { excerpt } from '@shared/util'
+import { excerpt, reveal } from '@shared/util'
+import { diffTexts, fromHunks, type Hunk } from '../files'
 
 export type ToolInput = Record<string, unknown>
 
@@ -46,7 +46,7 @@ export function displayPath(path: string, cwd: string): string {
   return rel === '' ? '.' : rel.startsWith('..') ? path : rel
 }
 
-const filePath = (input: ToolInput): string | undefined => str(input.file_path) ?? str(input.notebook_path) ?? str(input.path)
+export const filePath = (input: ToolInput): string | undefined => str(input.file_path) ?? str(input.notebook_path) ?? str(input.path)
 
 /** One line saying what the call acts on: the command, the file, the query. */
 export function toolTitle(name: string, input: ToolInput, cwd: string): string {
@@ -55,7 +55,7 @@ export function toolTitle(name: string, input: ToolInput, cwd: string): string {
     case 'Bash':
     case 'PowerShell':
     case 'Monitor':
-      return excerpt(str(input.command) ?? str(input.description) ?? name, 200)
+      return excerpt(reveal(str(input.command) ?? str(input.description) ?? name), 200)
     case 'Edit':
     case 'MultiEdit':
     case 'Write':
@@ -105,33 +105,6 @@ export function toolActivity(name: string, input: ToolInput, cwd: string): strin
 
 /* ---------------------------------------------------------------- diffs */
 
-interface Hunk {
-  oldStart: number
-  oldLines: number
-  newStart: number
-  newLines: number
-  lines: string[]
-}
-
-function fromHunks(path: string, hunks: Hunk[], status: FileDiff['status']): FileDiff {
-  let insertions = 0
-  let deletions = 0
-  const parts = hunks.map((hunk) => {
-    for (const line of hunk.lines) {
-      if (line.startsWith('+')) insertions++
-      else if (line.startsWith('-')) deletions++
-    }
-    return `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@\n${hunk.lines.join('\n')}`
-  })
-  return { path, patch: parts.join('\n'), status, insertions, deletions }
-}
-
-/** `before` is null for a file that does not exist yet. */
-export function diffTexts(path: string, before: string | null, after: string): FileDiff {
-  const patch = structuredPatch(path, path, before ?? '', after, undefined, undefined, { context: 3 })
-  return fromHunks(path, patch.hunks, before === null ? 'added' : 'modified')
-}
-
 interface Replacement { old: string; new: string; all: boolean }
 
 function replacements(name: string, input: ToolInput): Replacement[] {
@@ -143,9 +116,20 @@ function replacements(name: string, input: ToolInput): Replacement[] {
   }))
 }
 
+/** The source of one cell of a notebook. An id like `cell-3` counts cells, for notebooks that do not name them. */
+function cellSource(notebook: string, id: string | undefined): string | undefined {
+  try {
+    const { cells } = JSON.parse(notebook) as { cells: { id?: string; source: string | string[] }[] }
+    const cell = cells.find((candidate) => candidate.id === id) ?? cells[Number(/^cell-(\d+)$/.exec(id ?? '')?.[1])]
+    return cell && [cell.source].flat().join('')
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * What an edit would do to a file. `current` is its content now, null when there is no file, and undefined
- * when it is unknown (reading history): the diff then covers just the replaced text.
+ * when it is unknown (reading history, or too large): the diff then covers just what the tool was given.
  */
 export function proposedDiffs(name: string, input: ToolInput, cwd: string, current: string | null | undefined): FileDiff[] | undefined {
   const path = filePath(input)
@@ -154,12 +138,11 @@ export function proposedDiffs(name: string, input: ToolInput, cwd: string, curre
 
   if (name === 'Write') {
     if (typeof input.content !== 'string') return undefined
-    return [diffTexts(shown, current ?? null, input.content)]
+    return [diffTexts(shown, current === undefined ? '' : current, input.content)]
   }
   if (name === 'NotebookEdit') {
-    if (typeof input.new_source !== 'string') return undefined
-    const source = input.edit_mode === 'delete' ? '' : input.new_source
-    return [diffTexts(shown, '', source)]
+    const before = input.edit_mode === 'insert' ? undefined : cellSource(current ?? '', str(input.cell_id))
+    return [diffTexts(shown, before ?? '', input.edit_mode === 'delete' ? '' : (str(input.new_source) ?? ''))]
   }
 
   const edits = replacements(name, input)
@@ -195,6 +178,34 @@ export function appliedDiffs(output: unknown, cwd: string): FileDiff[] | undefin
   const hunks = output.structuredPatch.filter(isHunk)
   if (output.type === 'create' && hunks.length === 0 && typeof output.content === 'string') return [diffTexts(path, null, output.content)]
   return [fromHunks(path, hunks, output.type === 'create' ? 'added' : 'modified')]
+}
+
+/* ------------------------------------------------------------- warnings */
+
+/** What approving a call means beyond the command or the diff that is shown for it. `hidden` says why the file's contents are not. */
+export function toolWarnings(name: string, input: ToolInput, cwd: string, disk: { text?: string | null; hidden?: string; target?: string } = {}): string[] {
+  const path = filePath(input)
+  const file = path && displayPath(path, cwd)
+  const out: string[] = []
+  if (disk.target) out.push(`${file} leads through a link to ${disk.target}.`)
+  if (name === 'Write' && disk.hidden) out.push(`Replaces ${file}; ${disk.hidden}.`)
+  if ((name === 'Edit' || name === 'MultiEdit') && disk.hidden && replacements(name, input).some((edit) => edit.all)) {
+    out.push(`Replaces every occurrence in ${file}, not only the one shown; ${disk.hidden}.`)
+  }
+  if (name === 'NotebookEdit') {
+    const cell = str(input.cell_id)
+    if (input.edit_mode === 'insert') out.push(`Inserts a ${str(input.cell_type) ?? 'new'} cell ${cell ? `after cell ${cell}` : 'at the beginning'}.`)
+    else {
+      const known = cellSource(disk.text ?? '', cell) !== undefined
+      out.push(`${input.edit_mode === 'delete' ? 'Deletes' : 'Replaces'} cell ${cell ?? '(not named)'}${known ? '' : '; what is in it now cannot be shown'}.`)
+    }
+  }
+  if (toolKind(name) === 'command') {
+    if (input.dangerouslyDisableSandbox === true) out.push('Runs outside the sandbox.')
+    if (input.run_in_background === true || name === 'Monitor') out.push('Keeps running in the background.')
+    if (Array.isArray(input.allowed_domains) && input.allowed_domains.length > 0) out.push(`Asks to connect to ${input.allowed_domains.join(', ')}.`)
+  }
+  return out
 }
 
 /* --------------------------------------------------------------- output */

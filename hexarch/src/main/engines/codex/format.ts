@@ -1,6 +1,6 @@
 import { isAbsolute, relative } from 'node:path'
 import type { FileDiff } from '@shared/types'
-import type { FileUpdateChange, RequestedPermissions, TurnError } from './protocol'
+import type { FileUpdateChange, RequestedPermissions, SpecialPath, TurnError } from './protocol'
 
 const OUTPUT_LIMIT = 60_000
 
@@ -11,9 +11,12 @@ export function clip(output: string, limit = OUTPUT_LIMIT): string {
   return `${output.slice(0, half)}\n… ${output.length - 2 * half} characters left out …\n${output.slice(-half)}`
 }
 
-/** `/bin/zsh -lc 'npm test'` -> `npm test`. Anything else is returned unchanged. */
+/**
+ * `/bin/zsh -lc 'npm test'` -> `npm test`. Anything else is returned unchanged, also a shell from another place:
+ * an agent could have put it there, so the user has to see it.
+ */
 export function unwrapShell(command: string): string {
-  const wrapped = /^(?:\S*\/)?(?:ba|z|da|fi)?sh -l?i?c ([\s\S]+)$/.exec(command)
+  const wrapped = /^(?:\/usr)?\/bin\/(?:ba|z|da|fi)?sh -l?i?c ([\s\S]+)$/.exec(command)
   return (wrapped?.[1] && unquoteOne(wrapped[1])) || command
 }
 
@@ -76,13 +79,18 @@ export function describePermissions({ network, fileSystem }: RequestedPermission
   const byAccess = new Map<string, string[]>()
   const add = (access: string, what: string) => byAccess.set(access, [...(byAccess.get(access) ?? []), what])
   if (fileSystem?.entries) {
-    for (const { path, access } of fileSystem.entries) add(access, path.path ?? path.pattern ?? path.value?.kind.replaceAll('_', ' ') ?? 'files')
+    for (const { path, access } of fileSystem.entries) add(access, path.path ?? path.pattern ?? describePlace(path.value))
   } else {
     for (const path of fileSystem?.read ?? []) add('read', path)
     for (const path of fileSystem?.write ?? []) add('write', path)
   }
   for (const [access, paths] of byAccess) parts.push(`${access === 'write' ? 'write to' : access} ${paths.join(', ')}`)
   return parts.join(' and ')
+}
+
+function describePlace({ kind, path, subpath }: SpecialPath = { kind: 'unknown' }): string {
+  if (kind === 'root') return 'every file on this computer'
+  return [path ?? kind.replaceAll('_', ' '), subpath].filter(Boolean).join('/')
 }
 
 export function describeTurnError(error: TurnError | null | undefined): string {

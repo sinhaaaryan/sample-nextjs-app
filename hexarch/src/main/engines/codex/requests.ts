@@ -1,6 +1,9 @@
-import type { PendingRequest, Question, RequestOption, RequestResponse } from '@shared/types'
-import { describePermissions, quoteWords, toFileDiff, unwrapShell } from './format'
-import type { CommandDecision, NetworkAmendment, RequestedPermissions, ServerRequest, ServerRequests, ThreadItem } from './protocol'
+import { resolve } from 'node:path'
+import type { FileDiff, PendingRequest, Question, RequestOption, RequestResponse } from '@shared/types'
+import { excerpt, reveal } from '@shared/util'
+import { diffTexts, linkTarget, onDisk } from '../files'
+import { describePermissions, displayPath, quoteWords, toFileDiff, unwrapShell } from './format'
+import type { CommandDecision, FileUpdateChange, NetworkAmendment, RequestedPermissions, ServerRequest, ServerRequests, ThreadItem } from './protocol'
 
 /** What to send back, and what else follows from the user's answer. */
 export interface Answer {
@@ -48,9 +51,18 @@ type Permission = Extract<PendingRequest, { kind: 'permission' }>
 
 const base = ({ id, now, escortId }: RequestContext) => ({ id, createdAt: now, ...(escortId ? { escortId } : {}) })
 
-function permission(context: RequestContext, about: Pick<Permission, 'title' | 'reason' | 'tool'>, choices: Choice[]): OpenRequest {
+/** Everything in words may quote the agent, and is made safe to read here. The command itself is passed on as it is. */
+function permission(context: RequestContext, about: Pick<Permission, 'title' | 'tool'> & { reason?: string | null; warnings?: string[] }, choices: Choice[]): OpenRequest {
+  const { title, reason, tool, warnings = [] } = about
   return {
-    request: { ...base(context), kind: 'permission', ...about, options: choices.map(({ result: _result, endsTurn: _endsTurn, ...option }) => option) },
+    request: {
+      ...base(context),
+      kind: 'permission',
+      title: excerpt(reveal(title), 200),
+      ...(reason ? { reason: reveal(reason) } : {}),
+      tool: { ...tool, ...(warnings.length ? { warnings: warnings.map(reveal) } : {}) },
+      options: choices.map(({ id, label, description, role }) => ({ id, label: reveal(label), ...(description ? { description: reveal(description) } : {}), role })),
+    },
     answer: ({ optionId, message }) => {
       const choice = choices.find((option) => option.id === optionId) ?? (optionId ? undefined : choices.find((option) => option.role === 'deny'))
       if (!choice) throw new Error('Codex does not offer this answer.')
@@ -67,17 +79,28 @@ function commandApproval(params: ServerRequests['item/commandExecution/requestAp
   const command = params.command ? unwrapShell(params.command) : undefined
   const host = params.networkApprovalContext?.host
   const extra = params.additionalPermissions ? describePermissions(params.additionalPermissions) : ''
-  const reason = [params.reason, extra && `Also asks to ${extra}.`].filter(Boolean).join('\n')
-  const title = host ? `Connect to ${host}` : params.kind === 'writeStdin' ? 'Send input to a running command' : command ? `Run ${command.split('\n', 1)[0]}` : 'Run a command'
+  const warnings = [...(leavesSandbox(params) ? ['Runs outside the sandbox.'] : []), ...(extra ? [`Also asks to ${extra}.`] : [])]
+  const title = host ? `Connect to ${host}` : params.kind === 'writeStdin' ? 'Send input to a running command' : command ? `Run ${excerpt(reveal(command), 80)}` : 'Run a command'
   return permission(
     context,
     {
       title,
-      ...(reason ? { reason } : {}),
+      reason: params.reason,
+      warnings,
       tool: { name: host ? 'Network' : 'Shell', kind: host ? 'web' : 'command', ...(command ? { command } : {}), cwd: params.cwd ?? context.cwd },
     },
     commandDecisions(params).map((decision) => commandChoice(decision, host)).filter((choice) => choice !== undefined),
   )
+}
+
+/**
+ * Codex has no field for this. But an agent can only give a reason when it asks to leave the sandbox, and the
+ * other reasons are Codex's own: a rule that wants an approval, or permissions that are listed.
+ */
+function leavesSandbox(params: ServerRequests['item/commandExecution/requestApproval']): boolean {
+  if (params.approvalId?.startsWith('sandbox-retry:')) return true
+  if ((params.kind ?? 'command') !== 'command' || params.networkApprovalContext || params.additionalPermissions || !params.reason) return false
+  return Boolean(params.proposedExecpolicyAmendment) || !params.reason.startsWith(`\`${params.command}\` requires approval`)
 }
 
 function commandDecisions(params: ServerRequests['item/commandExecution/requestApproval']): CommandDecision[] {
@@ -112,7 +135,7 @@ function commandChoice(decision: CommandDecision, host: string | undefined): Cho
     const prefix = quoteWords(decision.acceptWithExecpolicyAmendment.execpolicy_amendment)
     return {
       id: 'rule',
-      label: `Always allow \`${prefix}\``,
+      label: `Always allow \`${excerpt(reveal(prefix), 80)}\``,
       description: `Every command starting with \`${prefix}\`, in all projects, without the sandbox. Saved in Codex's rules.`,
       role: 'allow-always',
       result,
@@ -133,14 +156,18 @@ function hostRule({ host, action }: NetworkAmendment, result: unknown): Choice {
 
 function fileApproval(params: ServerRequests['item/fileChange/requestApproval'], context: RequestContext): OpenRequest {
   const changes = context.item?.type === 'fileChange' ? (context.item.changes ?? []) : []
-  const diffs = changes.map((change) => toFileDiff(change, context.cwd))
+  const proposed = changes.map((change) => proposedChange(change, context.cwd))
+  const diffs = proposed.map(({ diff }) => diff)
   const first = diffs[0]?.path
-  const reason = [params.reason, params.grantRoot && `Also asks to write anywhere in ${params.grantRoot} for the rest of the session.`].filter(Boolean).join('\n')
+  const warnings = proposed.flatMap((change) => change.warnings)
+  if (!first) warnings.push('Codex did not say which files, or what would change in them.')
+  if (params.grantRoot) warnings.push(`Also asks to write anywhere in ${params.grantRoot} for the rest of the session.`)
   return permission(
     context,
     {
       title: !first ? 'Edit files' : diffs.length === 1 ? `Edit ${first}` : `Edit ${first} and ${diffs.length - 1} more`,
-      ...(reason ? { reason } : {}),
+      reason: params.reason,
+      warnings,
       tool: { name: 'Edit', kind: 'edit', cwd: context.cwd, diffs },
     },
     [
@@ -158,6 +185,23 @@ function fileApproval(params: ServerRequests['item/fileChange/requestApproval'],
   )
 }
 
+/** Codex adds and moves files without a word about what is already there. */
+function proposedChange(change: FileUpdateChange, cwd: string): { diff: FileDiff; warnings: string[] } {
+  const { type, move_path: moved } = change.kind
+  const target = resolve(cwd, moved || change.path)
+  let diff = toFileDiff(change, cwd)
+  const warnings: string[] = []
+  const link = type === 'delete' ? undefined : linkTarget(target, cwd)
+  if (link) warnings.push(`${diff.path} leads through a link to ${link}.`)
+  if (moved) warnings.push(`Moves ${displayPath(change.path, cwd)} to ${diff.path}.`)
+  const { text, hidden } = type === 'add' || (moved && target !== resolve(cwd, change.path)) ? onDisk(target) : { text: null }
+  if (text !== null) {
+    if (type === 'add') diff = text === undefined ? { ...diff, status: 'modified' } : diffTexts(diff.path, text, change.diff)
+    if (moved || hidden) warnings.push(`Replaces ${diff.path}${hidden ? `; ${hidden}` : ', which already exists'}.`)
+  }
+  return { diff, warnings }
+}
+
 function permissionGrant(params: ServerRequests['item/permissions/requestApproval'], context: RequestContext): OpenRequest {
   const wanted = describePermissions(params.permissions) || 'have more access'
   const granted = grant(params.permissions)
@@ -165,7 +209,7 @@ function permissionGrant(params: ServerRequests['item/permissions/requestApprova
     context,
     {
       title: `Asks to ${wanted}`,
-      ...(params.reason ? { reason: params.reason } : {}),
+      reason: params.reason,
       tool: { name: 'Permissions', kind: 'other', cwd: params.cwd ?? context.cwd, input: params.permissions },
     },
     [
@@ -264,7 +308,7 @@ function mcpToolApproval(params: ServerRequests['mcpServer/elicitation/request']
   const reason = meta.tool_description ?? params.message
   return permission(
     context,
-    { title: `Use ${params.serverName}: ${tool}`, ...(reason ? { reason } : {}), tool: { name: `${params.serverName}.${tool}`, kind: 'mcp', input: meta.tool_params } },
+    { title: `Use ${params.serverName}: ${tool}`, reason, tool: { name: `${params.serverName}.${tool}`, kind: 'mcp', input: meta.tool_params } },
     choices,
   )
 }

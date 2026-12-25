@@ -1,8 +1,8 @@
 import type { EngineEvent } from '@shared/engine'
 import type { Escort, ImageInput, ToolKind, TranscriptItem } from '@shared/types'
-import { excerpt } from '@shared/util'
-import { clip, displayPath, toFileDiff, unwrapShell } from './format'
-import type { AgentStatus, ItemPayload, Notification, Thread, ThreadItem, TokenBreakdown, Turn, UserInput } from './protocol'
+import { excerpt, reveal } from '@shared/util'
+import { clip, describePermissions, displayPath, quoteWords, toFileDiff, unwrapShell } from './format'
+import type { AgentStatus, AutoReview, ItemPayload, Notification, Thread, ThreadItem, TokenBreakdown, Turn, UserInput } from './protocol'
 
 /**
  * Turns what the server says about a thread into engine events. Nothing here does I/O: everything that has
@@ -67,7 +67,7 @@ export function translate(state: ThreadState, escorts: Escorts, note: Notificati
       const { reviewId, review, action } = note.params
       if (review.status === 'approved') return []
       const reason = review.rationale ? ` ${review.rationale}` : ''
-      return [notice(state, `review-${reviewId}`, 'warning', `Auto-review ${review.status === 'denied' ? 'blocked' : 'could not decide on'} ${describeReviewed(action)}.${reason}`, now)]
+      return [notice(state, `review-${reviewId}`, 'warning', `Auto-review ${review.status === 'denied' ? 'blocked' : 'could not decide on'} ${describeReviewed(action, state.cwd)}.${reason}`, now)]
     }
     case 'turn/plan/updated':
       if (!main) return []
@@ -385,12 +385,20 @@ function describeSearch({ query, action }: Extract<ItemPayload, { type: 'webSear
   return action?.query || action?.queries?.join(', ') || action?.url || query || 'Search the web'
 }
 
-function describeReviewed(action: { type: string; [key: string]: unknown }): string {
-  if (typeof action.command === 'string') return `\`${unwrapShell(action.command)}\``
-  if (action.type === 'applyPatch') return `an edit to ${summarizePaths((action.files as string[] | undefined) ?? [])}`
-  if (action.type === 'networkAccess') return `a connection to ${String(action.host ?? action.target)}`
-  if (action.type === 'mcpToolCall') return `${String(action.server)}.${String(action.toolName)}`
-  return 'an action'
+/** In full, because the user may go on to allow it. */
+export function describeReviewed(action: AutoReview['action'], cwd: string): string {
+  const where = action.cwd && action.cwd !== cwd ? ` in ${action.cwd}` : ''
+  const describe = (): string => {
+    if (action.command) return `\`${unwrapShell(action.command)}\`${where}`
+    if (action.program) return `\`${quoteWords([action.program, ...(action.argv ?? []).slice(1)])}\`${where}`
+    if (action.stdin) return `typing \`${action.stdin}\` into a running command`
+    if (action.type === 'applyPatch') return `an edit to ${(action.files ?? []).map((file) => displayPath(file, cwd)).join(', ') || 'files'}`
+    if (action.type === 'networkAccess') return `a connection to ${action.target ?? action.host}`
+    if (action.type === 'mcpToolCall') return `${action.server}.${action.toolName}`
+    if (action.permissions) return `a request to ${describePermissions(action.permissions) || 'have more access'}`
+    return 'an action'
+  }
+  return reveal(describe())
 }
 
 function contentText({ content, structuredContent }: { content?: unknown[]; structuredContent?: unknown }): string {

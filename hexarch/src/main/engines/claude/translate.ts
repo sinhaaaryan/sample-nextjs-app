@@ -547,7 +547,7 @@ export class Translator {
     return events
   }
 
-  private notice(id: string, level: 'info' | 'warning' | 'error', text: string, escortId?: string): EngineEvent {
+  notice(id: string, level: 'info' | 'warning' | 'error', text: string, escortId?: string): EngineEvent {
     return upsert({ id, at: this.now(), escortId, type: 'notice', level, text })
   }
 

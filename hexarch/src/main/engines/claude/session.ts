@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import type {
   CanUseTool, ElicitationResult, McpServerStatus, OnElicitation, Options, PermissionResult, Query, SDKControlInitializeResponse, SDKMessage,
   SDKResultMessage, SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { EngineEvent, EngineSession, EngineSink, OpenOptions, OrderInput } from '@shared/engine'
 import type { ActionResult, EngineFeatures, McpServerInfo, RequestResponse, Todo, UnitConfig } from '@shared/types'
+import { linkTarget, onDisk } from '../files'
 import { Coalescer } from './coalesce'
 import { canBypassPermissions } from './env'
-import { describeCrash, resultError } from './errors'
+import { describeCrash, GONE, resultError } from './errors'
 import { actionDescriptors, buildFeatures, mcpServers, modelOptionFor, planLimits } from './features'
 import { readHistory, toMarkdown } from './history'
 import { InputQueue, userMessage, within } from './input'
@@ -19,7 +20,7 @@ import { contextReport, usageReport } from './reports'
 import { RequestBoard } from './requests'
 import type { ClaudeSdk } from './sdk'
 import { modeOf, stanceOf } from './stance'
-import { str, toolKind, type ToolInput } from './tools'
+import { filePath, str, toolKind, type ToolInput } from './tools'
 import { Translator } from './translate'
 import { TurnTracker, type TurnEvent } from './turns'
 import { UsageMeter } from './usage'
@@ -32,7 +33,6 @@ const RESULT_GRACE = 5_000
 /** Stops waiting for a turn that should follow a result, on versions that do not report being idle. */
 const HOLD_LIMIT = 10_000
 const CLOSE_GRACE = 6_000
-const MAX_DIFF_FILE = 2_000_000
 
 export interface Launch {
   binary: string
@@ -86,6 +86,8 @@ export class ClaudeSession implements EngineSession {
   private onTurnEnd: (() => void)[] = []
   /** Set while the conversation was cut back but nothing new has been said, so disk still has the longer one. */
   private rewoundTo: string | undefined
+  /** A session that ends where the conversation was cut back, for whoever resumes it before anything new is said. */
+  private standIn: string | undefined
 
   constructor(private readonly options: OpenOptions, private readonly context: SessionContext, sink: EngineSink) {
     this.cwd = options.cwd
@@ -106,12 +108,26 @@ export class ClaudeSession implements EngineSession {
     const { resume } = this.options
     if (!resume) return this.launch()
     const messages = await this.storedMessages(resume).catch(() => [])
-    await this.launch({ sessionId: resume, todos: readHistory(messages, this.cwd).todos })
+    try {
+      await this.launch({ sessionId: resume, todos: readHistory(messages, this.cwd).todos })
+    } catch (error) {
+      if (!(error instanceof Error && error.message === GONE)) throw error
+      await this.startOver()
+      this.emit(this.translator.notice(randomUUID(), 'warning', 'Claude Code no longer has the earlier conversation, so this is a new one.'))
+      return
+    }
     this.id = resume
     this.emit({ type: 'session', sessionId: resume })
   }
 
-  private async launch(resume?: Resume): Promise<void> {
+  /** Begins an empty conversation. It gets its id now, because Claude Code only tells once something was said. */
+  private async startOver(): Promise<void> {
+    this.id = randomUUID()
+    await this.launch(undefined, this.id)
+    this.emit({ type: 'session', sessionId: this.id })
+  }
+
+  private async launch(resume?: Resume, sessionId?: string): Promise<void> {
     const { binary, env } = await this.context.launch()
     this.env = env
     const usage = new UsageMeter(!resume)
@@ -122,7 +138,7 @@ export class ClaudeSession implements EngineSession {
     const run: Run = { input, stderr: '', quiet: true, over: false, done: Promise.resolve(), query: undefined as unknown as Query }
     this.run = run
     try {
-      run.query = this.context.sdk.query({ prompt: input, options: this.queryOptions(run, binary, resume) })
+      run.query = this.context.sdk.query({ prompt: input, options: { ...this.queryOptions(run, binary, resume), sessionId } })
       run.done = this.consume(run)
       run.init = await within(run.query.initializationResult(), START_TIMEOUT, 'Claude Code did not start in time.')
       if (resume) {
@@ -222,15 +238,6 @@ export class ClaudeSession implements EngineSession {
     if (this.closed) return
     const { run } = this
     if (run) run.quiet = true
-    if (this.rewoundTo && this.id) {
-      // Nothing was said since rewinding, so resuming would bring back what the user took out. A copy
-      // that ends at the right message keeps it out.
-      const { sdk } = this.context
-      const info = await sdk.getSessionInfo(this.id, { dir: this.cwd }).catch(() => undefined)
-      const { sessionId } = await sdk.forkSession(this.id, { dir: this.cwd, upToMessageId: this.rewoundTo, title: info?.customTitle ?? info?.summary })
-        .catch(() => ({ sessionId: undefined }))
-      if (sessionId) this.emit({ type: 'session', sessionId })
-    }
     this.finish()
     if (run) await this.stop(run)
   }
@@ -242,6 +249,7 @@ export class ClaudeSession implements EngineSession {
       switch (message.subtype) {
         case 'init':
           this.id = message.session_id
+          void this.dropStandIn()
           this.terminalOnly = message.terminal_slash_commands ?? []
           clearTimeout(this.holdTimer)
           this.beginTurn(this.turns.announced())
@@ -321,6 +329,10 @@ export class ClaudeSession implements EngineSession {
   /* ------------------------------------------------------------- orders */
 
   async send(input: OrderInput): Promise<void> {
+    this.deliver(input)
+  }
+
+  private deliver(input: OrderInput): void {
     const run = this.live()
     this.rewoundTo = undefined
     const steering = this.turns.active
@@ -328,8 +340,8 @@ export class ClaudeSession implements EngineSession {
     run.input.push(userMessage(input, steering))
   }
 
-  private async say(text: string): Promise<void> {
-    await this.send({ id: randomUUID(), text })
+  private say(text: string): void {
+    this.deliver({ id: randomUUID(), text })
   }
 
   async interrupt(): Promise<void> {
@@ -415,14 +427,20 @@ export class ClaudeSession implements EngineSession {
     if (name === 'ExitPlanMode') {
       return this.requests.ask(planRequest(input, id, now, escortId), signal, (response) => this.withGuidance(planResult(response), response), cancelled)
     }
-    const current = toolKind(name) === 'edit' ? await currentContent(input) : undefined
-    const request = permissionRequest(name, input, ask, { cwd: this.cwd, now, escortId, current })
+    const kind = toolKind(name)
+    const path = kind === 'edit' || kind === 'read' ? filePath(input) : undefined
+    const { text: current, hidden } = path && kind === 'edit' ? onDisk(resolve(this.cwd, path)) : { text: undefined }
+    const target = path && linkTarget(path, this.cwd)
+    const request = permissionRequest(name, input, ask, { cwd: this.cwd, now, escortId, current, hidden, target })
     return this.requests.ask(request, signal, (response) => this.withGuidance(permissionResult(request, response, ask.suggestions), response), cancelled)
   }
 
-  /** A refusal carries its message to Claude; with an approval it has to follow as a message of its own. */
+  /**
+   * A refusal carries its message to Claude; with an approval it has to be a message of its own. If that cannot
+   * be sent, this throws and the request stays open.
+   */
   private withGuidance(result: PermissionResult, { message }: RequestResponse): PermissionResult {
-    if (result.behavior === 'allow' && message?.trim()) void this.say(message.trim()).catch(() => {})
+    if (result.behavior === 'allow' && message?.trim()) this.say(message.trim())
     return result
   }
 
@@ -470,7 +488,7 @@ export class ClaudeSession implements EngineSession {
     switch (actionId) {
       case 'compact':
         this.idleOnly()
-        await this.say(['/compact', text('instructions')].filter(Boolean).join(' '))
+        this.say(['/compact', text('instructions')].filter(Boolean).join(' '))
         return { message: 'Compacting the conversation' }
       case 'fork':
         this.idleOnly()
@@ -595,29 +613,42 @@ export class ClaudeSession implements EngineSession {
     this.emitAll(this.translator.settle(true))
     await this.stop(old)
     try {
-      await this.launch(last ? { sessionId, at: last.uuid, todos: readHistory(kept, this.cwd).todos } : undefined)
+      if (last) await this.launch({ sessionId, at: last.uuid, todos: readHistory(kept, this.cwd).todos })
+      else await this.startOver()
     } catch (error) {
       if (!this.closed) this.finish(error instanceof Error ? error.message : String(error))
       throw error
     }
     this.rewoundTo = last?.uuid
-    if (!last) {
-      this.id = undefined
-      this.emit({ type: 'todos', todos: [] })
+    if (last) return this.leaveStandIn(sessionId, last.uuid)
+    this.emit({ type: 'todos', todos: [] })
+    await this.dropStandIn()
+  }
+
+  /**
+   * Resuming the session from disk would bring back what the user took out, so the realm is given a copy that
+   * ends at the right message. This process goes on in the original: a copy has other message ids, which would
+   * put an end to rewinding any further, and no record of file edits.
+   */
+  private async leaveStandIn(sessionId: string, last: string): Promise<void> {
+    const { sdk, log } = this.context
+    try {
+      const info = await sdk.getSessionInfo(sessionId, { dir: this.cwd }).catch(() => undefined)
+      const copy = await sdk.forkSession(sessionId, { dir: this.cwd, upToMessageId: last, title: info?.customTitle ?? info?.summary })
+      const outdated = this.standIn
+      this.standIn = copy.sessionId
+      this.emit({ type: 'session', sessionId: copy.sessionId })
+      if (outdated) await sdk.deleteSession(outdated, { dir: this.cwd })
+    } catch (error) {
+      log(`claude: could not replace the copy of a conversation that was cut back: ${String(error)}`)
     }
+  }
+
+  private async dropStandIn(): Promise<void> {
+    const { standIn } = this
+    this.standIn = undefined
+    if (standIn) await this.context.sdk.deleteSession(standIn, { dir: this.cwd }).catch((error: unknown) => this.context.log(`claude: could not delete a copy: ${String(error)}`))
   }
 }
 
 const modelArgument = (model: string | undefined): string | undefined => (model === 'default' ? undefined : model)
-
-/** Null when there is no such file; undefined when it cannot be shown. */
-async function currentContent(input: ToolInput): Promise<string | null | undefined> {
-  const path = str(input.file_path)
-  if (!path) return undefined
-  try {
-    if ((await stat(path)).size > MAX_DIFF_FILE) return undefined
-    return await readFile(path, 'utf8')
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined
-  }
-}

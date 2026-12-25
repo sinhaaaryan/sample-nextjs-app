@@ -1,5 +1,6 @@
 import type { EngineEvent } from '@shared/engine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describeActions, runAction } from './actions'
 import type { BaseFeatures, FeatureSource } from './features'
 import { RpcError } from './rpc'
 import type { CodexServer, ThreadHandler } from './server'
@@ -10,6 +11,7 @@ class FakeServer {
   handler!: ThreadHandler
   answers: Record<string, (params: Record<string, unknown>) => unknown> = {}
   sent: string[] = []
+  replies: unknown[] = []
   refused: unknown[] = []
 
   async request(method: string, params: Record<string, unknown>) {
@@ -20,7 +22,7 @@ class FakeServer {
   supports = async () => true
   attach = (_id: string, handler: ThreadHandler) => void (this.handler = handler)
   detach = () => {}
-  respond = () => {}
+  respond = (_id: unknown, result: unknown) => void this.replies.push(result)
   respondError = (id: unknown) => void this.refused.push(id)
 
   tell(method: string, params: object) {
@@ -37,6 +39,7 @@ describe('turns', () => {
   let events: EngineEvent[]
   let session: CodexSession
   const turns = () => events.flatMap((event) => (event.type === 'turn-started' ? ['start'] : event.type === 'turn-ended' ? [event.outcome] : event.type === 'closed' ? ['closed'] : []))
+  const requests = () => events.flatMap((event) => (event.type === 'request' ? [event.request] : []))
   const order = (text = 'go') => session.send({ id: 'o', text })
 
   beforeEach(async () => {
@@ -155,10 +158,85 @@ describe('turns', () => {
       if (first?.type !== 'request') throw new Error('No request')
       expect(first.request.standing).toBe(true)
       await session.respond(first.request.id, { answers: { 0: 'yes' } })
-      expect(outline()).toEqual(['start', 'question', 'question', 'end', 'resolved', 'start'])
+      expect(outline()).toEqual(['start', 'question', 'question', 'end', 'start', 'resolved'])
       await order()
       expect(outline().at(-1)).toBe('resolved')
     })
+
+    it('keeps a plan, and the stance, when Codex does not take the approval', async () => {
+      server.tell('item/completed', { item: { type: 'plan', id: 'p', text: 'Plan' } })
+      server.completed('1')
+      const plan = requests()[0]!
+      const stances: unknown[] = []
+      server.answers['turn/start'] = ({ approvalPolicy, sandboxPolicy }) => {
+        stances.push([approvalPolicy, (sandboxPolicy as { type: string }).type])
+        if (stances.length === 1) throw new RpcError(-32000, 'usage limit')
+        return { turn: { id: '2' } }
+      }
+      await expect(session.respond(plan.id, { optionId: 'edits' })).rejects.toThrow('usage limit')
+      expect(outline()).toEqual(['start', 'plan', 'end'])
+      expect(events.some((event) => event.type === 'config')).toBe(false)
+      await session.say('What now?')
+      expect(stances).toEqual([['on-request', 'workspaceWrite'], ['on-request', 'readOnly']])
+
+      server.completed('2')
+      server.answers['turn/start'] = () => ({ turn: { id: '3' } })
+      await session.respond(plan.id, { optionId: 'edits' })
+      expect(outline().at(-1)).toBe('resolved')
+      expect(events).toContainEqual({ type: 'config', patch: { stance: 'edits' } })
+    })
+  })
+
+  it('does not approve before Codex has taken what was said along with it', async () => {
+    server.answers['turn/start'] = () => ({ turn: { id: '1' } })
+    await order()
+    server.handler.onRequest(7, 'item/commandExecution/requestApproval', { threadId: 't', itemId: 'c', command: 'ls' }, 't')
+    const { id } = requests()[0]!
+    server.answers['turn/steer'] = () => {
+      throw new RpcError(-32600, 'active turn is not steerable')
+    }
+    await expect(session.respond(id, { optionId: 'accept', message: 'then stop' })).rejects.toThrow('cannot take a message')
+    expect([server.replies, events.some((event) => event.type === 'request-resolved')]).toEqual([[], false])
+    delete server.answers['turn/steer']
+    await session.respond(id, { optionId: 'accept', message: 'then stop' })
+    expect(server.replies).toEqual([{ decision: 'accept' }])
+  })
+
+  it('gives commands that start no turn an empty one', async () => {
+    await order('/goal clear')
+    expect(turns()).toEqual(['start', 'completed'])
+    server.tell('thread/goal/updated', { goal: { objective: 'x', status: 'active' } })
+    server.started('1')
+    await order('/goal clear')
+    expect(turns()).toEqual(['start', 'completed', 'start'])
+    server.completed('1')
+    await session.configure({ stance: 'plan' })
+    await order('/goal all green')
+    expect(turns()).toEqual(['start', 'completed', 'start', 'completed', 'start', 'completed'])
+    server.answers['thread/goal/clear'] = () => {
+      throw new RpcError(-32600, 'no')
+    }
+    await expect(order('/goal clear')).rejects.toThrow('no')
+    expect(turns()).toHaveLength(6)
+  })
+
+  it('overrules exactly the review that was shown', async () => {
+    const source = { base: async () => base } as unknown as FeatureSource
+    const offered = async () => (await describeActions(session, base, [])).find(({ id }) => id.startsWith('approve-denied'))
+    const block = (reviewId: string, command: string) =>
+      server.tell('item/autoApprovalReview/completed', { turnId: '1', reviewId, review: { status: 'denied' }, action: { type: 'command', command: `/bin/bash -lc '${command}'`, cwd: '/repo/app' } })
+    const allowed: unknown[] = []
+    server.answers['thread/approveGuardianDeniedAction'] = ({ event }) => void allowed.push((event as { id: string }).id)
+    expect(await offered()).toBeUndefined()
+    block('r1', 'npm publish\necho \u202ex')
+    const first = await offered()
+    expect(first).toMatchObject({ danger: true, description: expect.stringContaining('`npm publish\necho \\u{202e}x` in /repo/app') })
+    block('r2', 'rm -rf ~/work')
+    await expect(runAction(session, source, first!.id, {})).rejects.toThrow('no longer the last thing')
+    expect(allowed).toEqual([])
+    await runAction(session, source, (await offered())!.id, {})
+    expect(allowed).toEqual(['r2'])
+    expect(await offered()).toBeUndefined()
   })
 
   it('refuses requests it cannot present', () => {

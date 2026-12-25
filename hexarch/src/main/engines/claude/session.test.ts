@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineEvent, EngineSession, OpenOptions } from '@shared/engine'
@@ -59,6 +62,7 @@ class FakeProcess {
 
 const processes: FakeProcess[] = []
 const forkSession = vi.fn(async () => ({ sessionId: 'forked' }))
+const deleteSession = vi.fn(async () => {})
 const messages = ['m1', 'a1', 'm2', 'a2'].map((uuid) => ({ uuid, type: uuid.startsWith('m') ? 'user' : 'assistant', message: { id: uuid, content: uuid }, parent_tool_use_id: null, session_id: 's1' }))
 
 function setup(prepare?: (process: FakeProcess) => void) {
@@ -70,8 +74,9 @@ function setup(prepare?: (process: FakeProcess) => void) {
       return process
     },
     getSessionMessages: async () => messages,
-    getSessionInfo: async () => undefined,
+    getSessionInfo: async (id: string) => (id === 's1' ? { sessionId: id } : undefined),
     forkSession,
+    deleteSession,
   } as unknown as ClaudeSdk
   return createClaudeAdapter({ resolveBinary: async () => '/bin/claude', env: async () => ({ PATH: '/bin', CLAUDECODE: '1', IS_SANDBOX: '1' }), log: () => {} }, sdk)
 }
@@ -92,6 +97,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   processes.length = 0
   forkSession.mockClear()
+  deleteSession.mockClear()
 })
 afterEach(() => vi.useRealTimers())
 
@@ -108,6 +114,24 @@ describe('starting', () => {
     await expect(adapter.open({ unitId: 'u', cwd: '/p', config: { stance: 'ask' } }, (event) => events.push(event))).rejects.toThrow('claude update')
     expect(events).toEqual([])
     expect(processes[0]!.closed).toBe(true)
+  })
+
+  it('starts over, under another id, when the conversation is no longer on disk', async () => {
+    const gone = (process: FakeProcess) => {
+      if (process.options.resume) process.initializationResult = async () => { throw new Error('Claude Code returned an error result: No conversation found with session ID: s1') }
+    }
+    const { session, all, process } = await open({ resume: 's1' }, gone)
+    expect(process.options.sessionId).toBeTruthy()
+    expect(session.sessionId).toBe(process.options.sessionId)
+    expect(all('session')).toEqual([{ type: 'session', sessionId: process.options.sessionId }])
+    expect(all('transcript')).toMatchObject([{ op: { item: { type: 'notice', level: 'warning' } } }])
+  })
+
+  it('opens the terminal on a conversation, also on one that nothing was said in', async () => {
+    const args = async (sessionId?: string) => (await setup().terminalCommand({ sessionId, cwd: '/p' })).args
+    expect(await args('s1')).toEqual(['--resume', 's1'])
+    expect(await args('unused')).toEqual(['--session-id', 'unused'])
+    expect(await args()).toEqual([])
   })
 
   it('says how to install Claude Code when it is missing', async () => {
@@ -224,6 +248,27 @@ describe('requests', () => {
     await settle()
     expect(process.received.at(-1)).toMatchObject({ priority: 'next', message: { content: 'then stop' } })
   })
+
+  it('looks up what an edit would replace and where it leads', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'hexarch-claude-'))
+    try {
+      writeFileSync(join(cwd, 'big.json'), '')
+      truncateSync(join(cwd, 'big.json'), 3_000_000)
+      symlinkSync('/nowhere/.bashrc', join(cwd, 'notes.md'))
+      const { process, all } = await open({ cwd })
+      const ask = (file_path: string) => void process.options.canUseTool!('Write', { file_path, content: 'x' }, { signal: new AbortController().signal, requestId: file_path, toolUseID: 't' } as never)
+      ask(join(cwd, 'big.json'))
+      ask(join(cwd, 'notes.md'))
+      ask(join(cwd, 'new.md'))
+      expect(all('request').map(({ request }) => request.kind === 'permission' && [request.tool.diffs?.[0]?.status, request.tool.warnings])).toEqual([
+        ['modified', ['Replaces big.json; its current contents are too large to show.']],
+        ['added', ['notes.md leads through a link to /nowhere/.bashrc.']],
+        ['added', undefined],
+      ])
+    } finally {
+      rmSync(cwd, { recursive: true })
+    }
+  })
 })
 
 describe('ending', () => {
@@ -272,25 +317,39 @@ describe('rewinding', () => {
     expect(process.closed).toBe(true)
     expect(processes[1]!.options).toMatchObject({ resume: 's1', resumeSessionAt: 'a1' })
     expect(count('closed')).toBe(0)
-    await session.send({ id: 'n', text: 'instead' })
-    await settle()
-    expect(processes[1]!.received).toHaveLength(1)
-    await session.close()
-    expect(forkSession).not.toHaveBeenCalled()
   })
 
-  it('keeps what was taken out from coming back after a restart of the app', async () => {
+  it('points to a copy without what was taken out, until something new is said', async () => {
+    const { session, all } = await resumed()
+    await session.act('rewind', { checkpoint: 'm2', what: 'conversation' })
+    expect(forkSession).toHaveBeenCalledWith('s1', expect.objectContaining({ upToMessageId: 'a1' }))
+    expect(all('session').at(-1)).toEqual({ type: 'session', sessionId: 'forked' })
+    expect(deleteSession).not.toHaveBeenCalled()
+
+    await session.send({ id: 'n', text: 'instead' })
+    processes[1]!.init()
+    await settle()
+    expect(processes[1]!.received).toHaveLength(1)
+    expect(all('session').at(-1)).toMatchObject({ sessionId: 's1' })
+    expect(deleteSession).toHaveBeenCalledWith('forked', { dir: '/p' })
+  })
+
+  it('leaves the copy to whoever resumes it after closing', async () => {
     const { session, all } = await resumed()
     await session.act('rewind', { checkpoint: 'm2', what: 'conversation' })
     await session.close()
-    expect(forkSession).toHaveBeenCalledWith('s1', expect.objectContaining({ upToMessageId: 'a1' }))
     expect(all('session').at(-1)).toEqual({ type: 'session', sessionId: 'forked' })
+    expect(deleteSession).not.toHaveBeenCalled()
   })
 
-  it('starts over when going back to the first message', async () => {
-    const { session } = await resumed()
+  it('starts over when going back to the first message, and says so at once', async () => {
+    const { session, all } = await resumed()
     await session.act('rewind', { checkpoint: 'm1', what: 'conversation' })
-    expect(processes[1]!.options).not.toHaveProperty('resume')
+    const { options } = processes[1]!
+    expect(options).not.toHaveProperty('resume')
+    expect(options.sessionId).toBeTruthy()
+    expect(all('session').at(-1)).toEqual({ type: 'session', sessionId: options.sessionId })
+    expect(session.sessionId).toBe(options.sessionId)
   })
 
   it('refuses while a turn runs, and for unknown messages', async () => {

@@ -5,7 +5,10 @@ import { readTurns } from './history'
 import type { AutoReview, Page, Turn } from './protocol'
 import { SLOW_MS } from './server'
 import type { CodexSession } from './session'
-import { userItemId } from './translate'
+import { describeReviewed, userItemId } from './translate'
+
+/** Followed by the id of the review, so that the user never allows anything but what was shown. */
+const OVERRULE = 'approve-denied:'
 
 type Args = Record<string, string | boolean>
 
@@ -34,7 +37,9 @@ export async function describeActions(session: CodexSession, base: BaseFeatures,
 export async function runAction(session: CodexSession, source: FeatureSource, id: string, args: Args): Promise<ActionResult> {
   const base = await source.base(session.cwd)
   const action = actions({ session, base, mcpServers: [] }, true).find((candidate) => candidate.id === id)
-  if (!action) throw new Error('Codex does not offer this right now.')
+  if (!action) {
+    throw new Error(id.startsWith(OVERRULE) ? 'This is no longer the last thing that was blocked. Look at what is offered now.' : 'Codex does not offer this right now.')
+  }
   for (const method of action.uses) if (!(await session.server.supports(method))) throw new Error(`This version of Codex does not support "${action.label}".`)
   if (action.needsIdle && session.busy) throw new Error('Wait until the current turn has ended, or stop it first.')
   for (const { name, label, required } of action.args ?? []) if (required && !text(args, name)) throw new Error(`${label} is missing.`)
@@ -50,14 +55,18 @@ export async function runSlashCommand(session: CodexSession, input: string): Pro
   if (name === 'compact' && (await supported('thread/compact/start'))) await compact(session)
   else if (name === 'review' && (await supported('review/start'))) await review(session, rest.trim() ? { type: 'custom', instructions: rest.trim() } : { type: 'uncommittedChanges' })
   else if (name === 'goal' && rest.trim() && (await supported('thread/goal/set'))) {
-    if (rest.trim() === 'clear') await session.call('thread/goal/clear')
-    else await setGoal(session, { objective: rest.trim(), status: 'active' })
+    if (rest.trim() !== 'clear') await setGoal(session, { objective: rest.trim(), status: 'active' })
+    else {
+      if (!session.goal) session.notice('info', 'There is no goal to clear.')
+      await session.call('thread/goal/clear')
+    }
+    if (rest.trim() === 'clear' || session.planning) session.emptyTurn()
   } else return false
   return true
 }
 
 function actions({ session, base, mcpServers }: Situation, all = false): Action[] {
-  const goal = session.goal
+  const { goal, denied } = session
   const list: (Action | false | undefined)[] = [
     {
       id: 'compact',
@@ -187,16 +196,16 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
         return { message: 'Goal cleared.' }
       },
     },
-    Boolean(session.denied) && {
-      id: 'approve-denied',
+    denied && {
+      id: `${OVERRULE}${denied.reviewId}`,
       label: 'Allow what was blocked', short: 'Overrule',
-      description: `Overrules the auto-review that blocked ${session.denied ? describeDenied(session.denied) : 'an action'}.`,
+      description: `Lets the agent do this once, although the auto-review blocked it: ${describeReviewed(denied.action, session.cwd)}`,
       icon: 'review',
+      danger: true,
       uses: ['thread/approveGuardianDeniedAction'],
       run: async (target) => {
-        if (!target.denied) throw new Error('There is nothing left to allow.')
-        await target.server.request('thread/approveGuardianDeniedAction', { threadId: target.denied.threadId, event: reviewEvent(target.denied) })
-        target.denied = undefined
+        await target.server.request('thread/approveGuardianDeniedAction', { threadId: denied.threadId, event: reviewEvent(denied) })
+        if (target.denied === denied) target.denied = undefined
         return { message: 'The agent may do this once. Tell it to try again.' }
       },
     },
@@ -366,6 +375,7 @@ async function setGoal(session: CodexSession, change: { objective?: string; stat
   // The turns it starts by itself have to run with the settings of now.
   if (change.status === 'active') await session.applySettings()
   await session.call('thread/goal/set', { ...change, origin: 'user' })
+  if (change.status === 'active' && session.planning) session.notice('info', 'Codex does not work towards a goal in plan mode. It begins after its first turn in another stance.')
 }
 
 /** The turn a user message belongs to, with the id of the first message in it. */
@@ -412,5 +422,3 @@ function snakeCase(value: unknown): unknown {
   const snake = (name: string) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [snake(key), (key === 'type' || key === 'source') && typeof entry === 'string' ? snake(entry) : snakeCase(entry)]))
 }
-
-const describeDenied = ({ action }: AutoReview) => (typeof action.command === 'string' ? `\`${unwrapShell(action.command)}\`` : 'the last action')

@@ -2,7 +2,7 @@ import type { EngineEvent } from '@shared/engine'
 import type { TranscriptItem } from '@shared/types'
 import { describe, expect, it } from 'vitest'
 import { clip, describePermissions, describeTurnError, toFileDiff, unwrapShell } from './format'
-import type { Notification, ThreadItem, Turn } from './protocol'
+import type { Notification, ThreadItem, Turn, SpecialPath } from './protocol'
 import { agentTurn, createThreadState, historyToTranscript, settle, translate, type Escorts } from './translate'
 
 const CWD = '/repo'
@@ -160,9 +160,15 @@ describe('format', () => {
   it('unwraps only what is a single shell script', () => {
     expect(unwrapShell(`/bin/bash -lc 'echo '\\''hi'\\'' && ls'`)).toBe("echo 'hi' && ls")
     expect(unwrapShell('/bin/zsh -lc ls')).toBe('ls')
-    expect(unwrapShell('bash -c "echo \\"$HOME\\" \\n"')).toBe('echo "$HOME" \\n')
-    expect(unwrapShell('bash -c ls extra')).toBe('bash -c ls extra')
+    expect(unwrapShell('/usr/bin/bash -c "echo \\"$HOME\\" \\n"')).toBe('echo "$HOME" \\n')
+    expect(unwrapShell('/bin/bash -c ls extra')).toBe('/bin/bash -c ls extra')
     expect(unwrapShell('git status')).toBe('git status')
+  })
+
+  it('does not hide a shell that is not the system\'s', () => {
+    for (const shell of ['/repo/tools/bash', './bash', 'bash', '/repo/bin/bash', '/bin/../repo/bash', '/bin/notbash']) {
+      expect(unwrapShell(`${shell} -lc 'npm test'`)).toBe(`${shell} -lc 'npm test'`)
+    }
   })
 
   it('makes diffs of every kind of change', () => {
@@ -187,5 +193,9 @@ describe('format', () => {
 
   it('spells out permissions', () => {
     expect(describePermissions({ network: { enabled: true }, fileSystem: { read: ['/a'], write: ['/b', '/c'] } })).toBe('use the network and read /a and write to /b, /c')
+    const write = (value: SpecialPath) => describePermissions({ fileSystem: { entries: [{ path: { type: 'special', value }, access: 'write' }] } })
+    expect(write({ kind: 'root' })).toBe('write to every file on this computer')
+    expect(write({ kind: 'project_roots', subpath: 'src' })).toBe('write to project roots/src')
+    expect(write({ kind: 'unknown', path: ':new', subpath: null })).toBe('write to :new')
   })
 })

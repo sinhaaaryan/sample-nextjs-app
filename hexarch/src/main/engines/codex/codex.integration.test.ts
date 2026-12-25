@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { createCodexAdapter } from './index'
@@ -139,6 +139,42 @@ describe.skipIf(skip)(`codex adapter with the real binary${skip ? ` (skipped: ${
       await unit.next('turn-ended', undefined, from)
       expect(unit.of('tool').map((item) => [item.kind, item.status])).toEqual([['edit', 'done'], ['command', 'done'], ['command', 'done']])
       expect(unit.of('tool')[1]?.output).toBe('x\n')
+    })
+
+    it('warns about what an approval does not show', async () => {
+      const unit = await rig.open({ config: { stance: 'ask' } })
+      const escalated = { sandbox_permissions: 'require_escalated', justification: 'May I?' }
+      writeFileSync(join(rig.cwd, 'taken.md'), 'old\n')
+      writeFileSync(join(rig.cwd, 'from.md'), 'a\n')
+      writeFileSync(join(rig.home, 'outside.md'), 'a\n')
+      symlinkSync(join(rig.home, 'outside.md'), join(rig.cwd, 'link.md'))
+      rig.mock.script('warn', [
+        shell('touch plain'),
+        shell('touch out', escalated),
+        shell("cat > out <<'E'\nx\nE", escalated),
+        addFile('taken.md', 'new'),
+        patch('*** Begin Patch\n*** Update File: from.md\n*** Move to: taken.md\n@@\n-a\n+b\n*** End Patch\n'),
+        patch('*** Begin Patch\n*** Update File: link.md\n@@\n-a\n+b\n*** End Patch\n'),
+        say('done'),
+      ])
+      const seen: unknown[] = []
+      await unit.send('[[warn]]')
+      while (unit.working) {
+        await unit.until(() => unit.requests.size > 0 || !unit.working, 'request or end')
+        const request = [...unit.requests.values()][0]
+        if (request?.kind !== 'permission') continue
+        seen.push([request.title, request.tool.warnings ?? [], ...(request.tool.diffs ?? []).map((diff) => `${diff.status} +${diff.insertions} -${diff.deletions}`)])
+        await unit.session.respond(request.id, { optionId: 'accept' })
+      }
+      const outside = ['Runs outside the sandbox.']
+      expect(seen).toEqual([
+        ['Run touch plain', []],
+        ['Run touch out', outside],
+        ["Run cat > out <<'E'…", outside],
+        ['Edit taken.md', [], 'modified +1 -1'],
+        ['Edit taken.md', ['Moves from.md to taken.md.', 'Replaces taken.md, which already exists.'], 'renamed +1 -1'],
+        ['Edit link.md', [`link.md leads through a link to ${join(rig.home, 'outside.md')}.`], 'modified +1 -1'],
+      ])
     })
 
     it('never asks in the full stance, switched to while running', async () => {
@@ -336,6 +372,16 @@ describe.skipIf(skip)(`codex adapter with the real binary${skip ? ` (skipped: ${
       expect((await unit.session.features()).actions.map((action) => action.id)).toContain('goal-resume')
       await unit.send('/goal clear')
       await unit.until(() => unit.of('notice').some((item) => item.text === 'Goal cleared.'), 'notice')
+      expect(unit.working).toBe(false)
+    })
+
+    it('ends a turn for goals that start none', async () => {
+      const unit = await rig.open({ config: { stance: 'plan' } })
+      rig.mock.script('later', [say('On it.', { chunks: 20, delayMs: 60 })])
+      expect(await unit.run('/goal [[later]] all green')).toMatchObject({ outcome: 'completed' })
+      expect(unit.said).toEqual([])
+      expect(await unit.run('/goal clear')).toMatchObject({ outcome: 'completed' })
+      expect(unit.turns).toBe(2)
     })
 
     it('describes its features without asking the model', async () => {
@@ -548,9 +594,12 @@ describe.skipIf(skip)(`codex adapter with the real binary${skip ? ` (skipped: ${
       expect(existsSync(join(rig.cwd, 'allowed'))).toBe(true)
       expect(existsSync(join(rig.cwd, 'denied'))).toBe(false)
       expect(unit.of('notice').map((item) => item.text)).toEqual(['Auto-review blocked `touch denied`. because'])
-      expect((await unit.session.features()).actions.map((action) => action.id)).toContain('approve-denied')
-      expect((await unit.session.act('approve-denied', {})).message).toBeTruthy()
-      expect((await unit.session.features()).actions.map((action) => action.id)).not.toContain('approve-denied')
+      const overrule = async () => (await unit.session.features()).actions.find((action) => action.id.startsWith('approve-denied:'))
+      const offer = await overrule()
+      expect(offer).toMatchObject({ danger: true, description: expect.stringContaining('`touch denied`') })
+      await expect(unit.session.act('approve-denied:other', {})).rejects.toThrow('no longer the last thing')
+      expect((await unit.session.act(offer!.id, {})).message).toBeTruthy()
+      expect(await overrule()).toBeUndefined()
     })
   })
 

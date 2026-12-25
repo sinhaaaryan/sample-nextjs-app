@@ -206,7 +206,21 @@ export interface AutoReview extends OnThread {
   completedAtMs?: number
   decisionSource?: string
   review: { status: Open<'approved' | 'denied' | 'timedOut' | 'aborted'>; riskLevel?: string | null; userAuthorization?: string | null; rationale?: string | null }
-  action: { type: string; [key: string]: unknown }
+  /** Which fields there are depends on the type. */
+  action: {
+    type: Open<'command' | 'execve' | 'writeStdin' | 'applyPatch' | 'networkAccess' | 'mcpToolCall' | 'requestPermissions'>
+    command?: string
+    cwd?: string
+    program?: string
+    argv?: string[]
+    stdin?: string
+    files?: string[]
+    target?: string
+    host?: string
+    server?: string
+    toolName?: string
+    permissions?: RequestedPermissions
+  }
 }
 
 export interface Goal { objective: string; status: Open<'active' | 'paused' | 'blocked' | 'usageLimited' | 'budgetLimited' | 'complete'> }
@@ -263,10 +277,11 @@ export type CommandDecision =
 
 export interface NetworkAmendment { host: string; action: Open<'allow' | 'deny'> }
 
+export interface SpecialPath { kind: Open<'root' | 'minimal' | 'project_roots' | 'tmpdir' | 'slash_tmp' | 'unknown'>; path?: string; subpath?: string | null }
 export interface FileSystemPermissions {
   read?: string[] | null
   write?: string[] | null
-  entries?: { path: { type: string; path?: string; pattern?: string; value?: { kind: string } }; access: string }[]
+  entries?: { path: { type: string; path?: string; pattern?: string; value?: SpecialPath }; access: string }[]
 }
 export interface RequestedPermissions {
   network?: { enabled?: boolean | null } | null
@@ -276,6 +291,8 @@ export interface RequestedPermissions {
 export interface ServerRequests {
   'item/commandExecution/requestApproval': OnItem & {
     kind?: Open<'command' | 'humanCommand' | 'writeStdin'>
+    /** Set when the first approval of a command was not the last, for example `sandbox-retry:…`. */
+    approvalId?: string | null
     reason?: string | null
     networkApprovalContext?: { host: string; protocol?: string } | null
     command?: string | null

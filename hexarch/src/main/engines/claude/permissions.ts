@@ -1,7 +1,7 @@
 import type { CanUseTool, ElicitationRequest, ElicitationResult, PermissionResult, PermissionRuleValue, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 import type { PendingRequest, Question, RequestOption, RequestResponse } from '@shared/types'
-import { excerpt } from '@shared/util'
-import { clipInput, displayPath, isRecord, mcpToolName, proposedDiffs, str, toolKind, toolTitle, type ToolInput } from './tools'
+import { excerpt, reveal } from '@shared/util'
+import { clipInput, displayPath, isRecord, mcpToolName, proposedDiffs, str, toolKind, toolTitle, toolWarnings, type ToolInput } from './tools'
 
 export type AskOptions = Omit<Parameters<CanUseTool>[2], 'signal'>
 type PermissionRequest = Extract<PendingRequest, { kind: 'permission' }>
@@ -28,13 +28,15 @@ function scope(destination: PermissionUpdate['destination']): string {
   }
 }
 
+const quote = (command: string): string => `\`${excerpt(reveal(command), 80)}\``
+
 function describeRule({ toolName, ruleContent }: PermissionRuleValue): string {
   const mcp = mcpToolName(toolName)
   if (mcp) return `${mcp.tool} from ${mcp.server}`
   if (!ruleContent) return toolName.startsWith('mcp__') ? `every tool from ${toolName.slice(5)}` : `every use of ${toolName}`
   if (toolKind(toolName) === 'command') {
     const prefix = /^(.*?)(?::\*| \*)$/s.exec(ruleContent)
-    return prefix ? `commands starting with \`${prefix[1]}\`` : `\`${excerpt(ruleContent, 80)}\``
+    return prefix ? `commands starting with ${quote(prefix[1]!)}` : quote(ruleContent)
   }
   if (toolName === 'WebFetch') return `fetching from ${ruleContent.replace(/^domain:/, '')}`
   if (toolName === 'Read') return `reading ${ruleContent}`
@@ -84,7 +86,7 @@ export function describeSuggestions(updates: PermissionUpdate[], cwd: string): s
 function permissionTitle(name: string, input: ToolInput, cwd: string): string {
   const title = toolTitle(name, input, cwd)
   switch (toolKind(name)) {
-    case 'command': return `Run ${excerpt(title, 80)}`
+    case 'command': return excerpt(`Run ${title}`, 84)
     case 'edit': return `${name === 'Write' ? 'Write' : 'Edit'} ${title}`
     case 'read': return `Read ${title}`
     case 'search': return `Search for ${title}`
@@ -103,33 +105,42 @@ function permissionReason(ask: AskOptions, cwd: string): string | undefined {
     outside,
     ask.description,
   ]
-  return parts.filter(Boolean).join('\n') || undefined
+  return reveal(parts.filter(Boolean).join('\n')) || undefined
 }
 
-/** `current` is what the file holds now (null: no such file), for edits. */
-export function permissionRequest(
-  name: string, input: ToolInput, ask: AskOptions,
-  context: { cwd: string; now: number; escortId?: string; current?: string | null },
-): PermissionRequest {
-  const { cwd } = context
+export interface AskContext {
+  cwd: string
+  now: number
+  escortId?: string
+  /** For edits, what the file holds now (null: no such file), or why that is not known. */
+  current?: string | null
+  hidden?: string
+  /** Where the path really leads, if not where it says. */
+  target?: string
+}
+
+export function permissionRequest(name: string, input: ToolInput, ask: AskOptions, context: AskContext): PermissionRequest {
+  const { cwd, current, hidden, target } = context
   const kind = toolKind(name)
   const allow: RequestOption = { id: 'allow', label: 'Allow once', role: 'allow' }
   const deny: RequestOption = { id: 'deny', label: 'Deny', role: 'deny' }
   const grant = ask.suppressAlwaysAllowRule ? undefined : describeSuggestions(lastingGrant(ask.suggestions), cwd)
-  const always: RequestOption[] = grant ? [{ id: 'allow-always', label: `Always allow ${grant}`, role: 'allow-always' }] : []
+  const always: RequestOption[] = grant ? [{ id: 'allow-always', label: reveal(`Always allow ${grant}`), role: 'allow-always' }] : []
+  const warnings = toolWarnings(name, input, cwd, { text: current, hidden, target }).map(reveal)
   return {
     id: ask.requestId,
     kind: 'permission',
     createdAt: context.now,
     escortId: context.escortId,
-    title: ask.title ?? permissionTitle(name, input, cwd),
+    title: excerpt(reveal(ask.title ?? permissionTitle(name, input, cwd)), 200),
     reason: permissionReason(ask, cwd),
     tool: {
       name,
       kind,
       command: kind === 'command' ? str(input.command) : undefined,
       cwd,
-      diffs: kind === 'edit' ? proposedDiffs(name, input, cwd, context.current) : undefined,
+      diffs: kind === 'edit' ? proposedDiffs(name, input, cwd, current) : undefined,
+      warnings: warnings.length > 0 ? warnings : undefined,
       input: clipInput(input),
     },
     // Claude Code marks some requests as too easy to approve by accident; those start on Deny.

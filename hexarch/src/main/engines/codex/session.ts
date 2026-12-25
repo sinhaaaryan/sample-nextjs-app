@@ -96,6 +96,11 @@ export class CodexSession implements EngineSession, ThreadHandler {
     return this.turn !== undefined
   }
 
+  /** In Codex's own plan mode, which it leaves only when told to. */
+  get planning(): boolean {
+    return this.planMode && this.config.stance === 'plan'
+  }
+
   /** "active Fix the build": status and objective, or undefined without a goal. */
   get goal(): string | undefined {
     return this.main.goal
@@ -259,15 +264,19 @@ export class CodexSession implements EngineSession, ThreadHandler {
     const entry = this.requests.get(requestId)
     if (!entry) throw new Error('This request is no longer open.')
     if (entry.respond) {
-      this.resolveRequest(requestId)
-      return entry.respond(response)
+      // Open until Codex has taken the answer: if it does not, the user can answer again.
+      await entry.respond(response)
+      return this.resolveRequest(requestId)
     }
     if (!entry.open || entry.rpcId === undefined) return
     const { result, guidance, endsTurn } = entry.open.answer(response)
+    // Goes first where it can, for the same reason.
+    if (guidance && !endsTurn) await this.say(guidance)
+    if (!this.requests.has(requestId)) return
     this.server.respond(entry.rpcId, result)
     this.resolveRequest(requestId)
-    if (!guidance) return
-    if (endsTurn && this.turn) await within(this.turn.ended, TURN_END_WAIT_MS)
+    if (!guidance || !endsTurn) return
+    if (this.turn) await within(this.turn.ended, TURN_END_WAIT_MS)
     await this.say(guidance)
   }
 
@@ -380,6 +389,13 @@ export class CodexSession implements EngineSession, ThreadHandler {
     this.turn = { ids: new Set([id]), startedAt: Date.now(), ended, end }
     this.main.turnActive = true
     this.emit({ type: 'turn-started' })
+  }
+
+  /** For orders that Codex carries out without a turn. The realm waits for one to end after every order. */
+  emptyTurn(): void {
+    if (this.turn) return
+    this.beginTurn(randomUUID())
+    this.endTurn('completed')
   }
 
   private turnCompleted(turn: Turn): void {
@@ -585,9 +601,17 @@ export class CodexSession implements EngineSession, ThreadHandler {
       respond: async ({ optionId, message }) => {
         const chosen = labels.find(([stance]) => stance === optionId)?.[0]
         if (!chosen) return message?.trim() ? this.say(message.trim()) : undefined
+        const before = this.config.stance
         await this.configure({ stance: chosen })
+        try {
+          await this.say(['Implement the plan.', message?.trim()].filter(Boolean).join('\n\n'))
+        } catch (error) {
+          // Every turn brings its own settings, so this counts even if Codex cannot be told now.
+          this.config.stance = before
+          await within(this.applySettings(), STOP_MS)
+          throw error
+        }
         this.emit({ type: 'config', patch: { stance: chosen } })
-        await this.say(['Implement the plan.', message?.trim()].filter(Boolean).join('\n\n'))
       },
     })
   }
