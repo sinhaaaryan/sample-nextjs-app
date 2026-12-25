@@ -1,0 +1,49 @@
+/*
+ * Design tokens. Art-deco war room: lacquered blue-black panels, brass hairlines, ivory type,
+ * laid over a painted map. The map carries the colour; chrome stays dark and quiet, so the amber
+ * of something needing orders is the loudest thing on screen.
+ */
+:root {
+  color-scheme: dark;
+
+  --ink-950: #070d13;
+  --ink-900: #0c151e;
+  --ink-850: #111d28;
+  --ink-800: #172633;
+  --ink-700: #213546;
+  --ink-600: #31495d;
+
+  --brass-200: #efdcae;
+  --brass-300: #dcc084;
+  --brass-400: #c0a05f;
+  --brass-500: #94783f;
+  --brass-700: #54452a;
+
+  --ivory: #efe7d4;
+  --ivory-dim: #b9b3a3;
+  --ivory-faint: #847f73;
+
+  /* State. Used for state only, never as decoration. */
+  --needs: #f2a93b; /* blocking: an agent is stopped until you act */
+  --look: #8fb8d6; /* attention: finished, asked, stalled */
+  --chore: #8d9a86; /* housekeeping */
+  --work: #58b89a; /* working */
+  --fail: #e0604c;
+
+  /* Engine crests. */
+  --engine-claude: #d97757;
+  --engine-codex: #8fa8ff;
+  --engine-sim: #a99bb8;
+
+  --panel: linear-gradient(180deg, rgb(23 38 51 / 0.96), rgb(12 21 30 / 0.97));
+  --hairline: 1px solid rgb(192 160 95 / 0.38);
+  --hairline-soft: 1px solid rgb(192 160 95 / 0.16);
+  --shadow-panel: 0 12px 34px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(0 0 0 / 0.55);
+
+  --font-display: 'Josefin Sans', 'Futura', sans-serif;
+  --font-body: 'Alegreya Sans', 'Avenir Next', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', monospace;
+
+  --radius: 3px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
