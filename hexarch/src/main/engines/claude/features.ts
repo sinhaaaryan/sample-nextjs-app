@@ -85,19 +85,19 @@ export function buildFeatures(parts: FeatureParts): EngineFeatures {
 export function actionDescriptors({ servers, tasks }: { servers: McpServerInfo[]; tasks: Escort[] }): ActionDescriptor[] {
   const server = { name: 'server', label: 'Server', type: 'select' as const, required: true, options: servers.map(({ name, status }) => ({ value: name, label: `${name} (${status})` })) }
   const mcp: ActionDescriptor[] = servers.length === 0 ? [] : [
-    { id: 'mcp-reconnect', label: 'Reconnect MCP server', description: 'Connect to a server again after it failed or changed', icon: 'plug', args: [server] },
+    { id: 'mcp-reconnect', label: 'Reconnect MCP server', short: 'Reconnect', description: 'Connect to a server again after it failed or changed', icon: 'plug', args: [server] },
     {
-      id: 'mcp-toggle', label: 'Turn MCP server on or off', description: 'Decide whether Claude can use a server', icon: 'plug',
+      id: 'mcp-toggle', label: 'Turn MCP server on or off', short: 'MCP', description: 'Decide whether Claude can use a server', icon: 'plug',
       args: [server, { name: 'enabled', label: 'On', type: 'boolean' }],
     },
   ]
   const stop: ActionDescriptor[] = tasks.length === 0 ? [] : [{
-    id: 'stop-task', label: 'Stop background work', description: 'Stop one subagent or background command, and leave the rest running', icon: 'stop',
+    id: 'stop-task', label: 'Stop background work', short: 'Stop task', description: 'Stop one subagent or background command, and leave the rest running', icon: 'stop',
     args: [{ name: 'task', label: 'Work', type: 'select', required: true, options: tasks.map(({ id, name, task }) => ({ value: id, label: `${name}: ${excerpt(task, 80)}` })) }],
   }]
   return [
     {
-      id: 'compact', label: 'Compact conversation', description: 'Replace the conversation with a summary to free up context', icon: 'compact', needsIdle: true,
+      id: 'compact', label: 'Compact conversation', short: 'Compact', description: 'Replace the conversation with a summary to free up context', icon: 'compact', needsIdle: true,
       args: [{ name: 'instructions', label: 'What to keep in mind', type: 'text', placeholder: 'Optional: what the summary should focus on' }],
     },
     {
@@ -118,16 +118,16 @@ export function actionDescriptors({ servers, tasks }: { servers: McpServerInfo[]
         },
       ],
     },
-    { id: 'background', label: 'Move to background', description: 'Let the running command or subagent carry on in the background', icon: 'background' },
+    { id: 'background', label: 'Move to background', short: 'Background', description: 'Let the running command or subagent carry on in the background', icon: 'background' },
     ...stop,
-    { id: 'context', label: 'Context usage', description: 'What fills the context window', icon: 'gauge' },
-    { id: 'usage', label: 'Usage and cost', description: 'Tokens, cost and plan limits of this session', icon: 'gauge' },
+    { id: 'context', label: 'Context usage', short: 'Context', description: 'What fills the context window', icon: 'gauge' },
+    { id: 'usage', label: 'Usage and cost', short: 'Usage', description: 'Tokens, cost and plan limits of this session', icon: 'gauge' },
     ...mcp,
-    { id: 'reload', label: 'Reload plugins and skills', description: 'Pick up plugins, skills and agents changed on disk', icon: 'refresh', needsIdle: true },
+    { id: 'reload', label: 'Reload plugins and skills', short: 'Reload', description: 'Pick up plugins, skills and agents changed on disk', icon: 'refresh', needsIdle: true },
     {
-      id: 'rename', label: 'Rename session', description: "The name shown in Claude Code's own list of sessions", icon: 'rename',
+      id: 'rename', label: 'Rename session', short: 'Title', description: "The name shown in Claude Code's own list of sessions", icon: 'rename',
       args: [{ name: 'title', label: 'Name', type: 'text', required: true }],
     },
-    { id: 'export', label: 'Export conversation', description: 'The whole conversation as Markdown', icon: 'export' },
+    { id: 'export', label: 'Export conversation', short: 'Export', description: 'The whole conversation as Markdown', icon: 'export' },
   ]
 }

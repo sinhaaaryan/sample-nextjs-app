@@ -368,6 +368,8 @@ export interface ActionArg {
 export interface ActionDescriptor {
   id: string
   label: string
+  /** One word for the button, when the label is longer than that. */
+  short?: string
   description: string
   icon: ActionIcon
   args?: ActionArg[]

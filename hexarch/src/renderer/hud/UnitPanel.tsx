@@ -179,7 +179,7 @@ function Actions({ unit, features }: { unit: Unit; features?: EngineFeatures }) 
       <Tile icon="shell" label="Terminal" note={`Open ${ENGINE_NAME[unit.engine]} in its own terminal, or a shell`} onClick={() => openPanel({ kind: 'terminal', unitId: unit.id, mode: 'engine' })} />
       {features?.actions.map((a) => (
         <Tile
-          key={a.id} icon={a.icon} label={a.label} danger={a.danger} disabled={a.needsIdle && running}
+          key={a.id} icon={a.icon} label={a.label} short={a.short} danger={a.danger} disabled={a.needsIdle && running}
           note={a.needsIdle && running ? `${a.description} (once it is idle)` : a.description} onClick={() => askAction(unit, a)}
         />
       ))}
@@ -200,11 +200,11 @@ function McpLine({ features }: { features: EngineFeatures }) {
   )
 }
 
-function Tile({ icon, label, note, danger, disabled, onClick }: { icon: IconName; label: string; note: string; danger?: boolean; disabled?: boolean; onClick(): void }) {
+function Tile({ icon, label, short = label, note, danger, disabled, onClick }: { icon: IconName; label: string; short?: string; note: string; danger?: boolean; disabled?: boolean; onClick(): void }) {
   return (
-    <button type="button" className="tile" data-danger={danger || undefined} disabled={disabled} title={note} aria-label={`${label}. ${note}`} onClick={onClick}>
+    <button type="button" className="tile" data-danger={danger || undefined} disabled={disabled} title={short === label ? note : `${label}: ${note}`} aria-label={`${label}. ${note}`} onClick={onClick}>
       <Icon name={icon} size={18} />
-      <span>{label}</span>
+      <span>{short}</span>
     </button>
   )
 }

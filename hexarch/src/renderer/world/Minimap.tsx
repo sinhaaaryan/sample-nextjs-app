@@ -43,7 +43,8 @@ function paintLand(model: WorldModel, discs: readonly Disc[], frame: Frame, widt
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(width * ratio)
   canvas.height = Math.round(height * ratio)
-  const ctx = canvas.getContext('2d')!
+  // Painted once and kept: in GPU memory it would come back blank after a graphics reset.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   const terrain = new ClaimedTerrain(terrainFor(model.seed), model.cities.map((c) => c.hex), model.units.map((u) => u.hex))
   const owners = territory(model.cities)
   const image = ctx.createImageData(canvas.width, canvas.height)
@@ -131,6 +132,7 @@ export function Minimap({ model, width, height, onJump }: MinimapProps) {
       }
     }
     draw()
+    canvas.addEventListener('contextrestored', draw)
     let queued = 0
     const unsubscribe = viewChannel.subscribe(() => {
       queued ||= requestAnimationFrame(() => {
@@ -140,6 +142,7 @@ export function Minimap({ model, width, height, onJump }: MinimapProps) {
     })
     return () => {
       unsubscribe()
+      canvas.removeEventListener('contextrestored', draw)
       cancelAnimationFrame(queued)
     }
   }, [base, model, width, height])

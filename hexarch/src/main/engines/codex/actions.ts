@@ -73,7 +73,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'review',
-      label: 'Review code',
+      label: 'Review code', short: 'Review',
       description: "Codex's reviewer looks for problems in a set of changes.",
       icon: 'review',
       needsIdle: true,
@@ -132,7 +132,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'shell',
-      label: 'Run a command',
+      label: 'Run a command', short: 'Shell',
       description: 'Runs in your shell, outside the sandbox. The agent sees the output.',
       icon: 'shell',
       args: [{ name: 'command', label: 'Command', type: 'text', required: true, placeholder: 'npm test' }],
@@ -189,7 +189,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     Boolean(session.denied) && {
       id: 'approve-denied',
-      label: 'Allow what was blocked',
+      label: 'Allow what was blocked', short: 'Overrule',
       description: `Overrules the auto-review that blocked ${session.denied ? describeDenied(session.denied) : 'an action'}.`,
       icon: 'review',
       uses: ['thread/approveGuardianDeniedAction'],
@@ -202,7 +202,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'terminals',
-      label: 'Background commands',
+      label: 'Background commands', short: 'Running',
       description: 'Lists commands that are still running.',
       icon: 'background',
       uses: ['thread/backgroundTerminals/list'],
@@ -214,7 +214,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'terminals-stop',
-      label: 'Stop background commands',
+      label: 'Stop background commands', short: 'Stop all',
       description: 'Ends every command this session left running.',
       icon: 'stop',
       uses: ['thread/backgroundTerminals/clean'],
@@ -225,7 +225,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'rename',
-      label: 'Rename session',
+      label: 'Rename session', short: 'Title',
       description: 'The name shown in the list of Codex sessions.',
       icon: 'rename',
       args: [{ name: 'name', label: 'Name', type: 'text', required: true }],
@@ -237,7 +237,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'archive',
-      label: 'Archive session',
+      label: 'Archive session', short: 'Archive',
       description: 'Ends this session and hides it from the list of Codex sessions.',
       icon: 'archive',
       danger: true,
@@ -250,7 +250,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     {
       id: 'mcp-reload',
-      label: 'Reload MCP servers',
+      label: 'Reload MCP servers', short: 'Reload',
       description: 'Reads the MCP configuration again and reconnects.',
       icon: 'refresh',
       uses: ['config/mcpServer/reload'],
@@ -262,7 +262,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     (all || mcpServers.some(({ status }) => status === 'needs-auth')) && {
       id: 'mcp-login',
-      label: 'Sign in to an MCP server',
+      label: 'Sign in to an MCP server', short: 'MCP login',
       description: 'Opens the sign-in page of a server that needs it.',
       icon: 'plug',
       args: [
@@ -283,7 +283,7 @@ function actions({ session, base, mcpServers }: Situation, all = false): Action[
     },
     base.skills.length > 0 && {
       id: 'skill-toggle',
-      label: 'Turn a skill on or off',
+      label: 'Turn a skill on or off', short: 'Skills',
       description: 'Changes your Codex settings, for all sessions.',
       icon: 'spark',
       args: [
