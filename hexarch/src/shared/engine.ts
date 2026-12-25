@@ -81,6 +81,10 @@ export type EngineSink = (event: EngineEvent) => void
  * - Every turn that starts ends with exactly one 'turn-ended', also after interrupt, error or crash.
  * - Every request is followed by 'request-resolved' once it is answered, cancelled or superseded.
  * - Item ids are stable: a tool's running and finished states are upserts of the same id.
+ * - Do not emit live 'turn-end' items; the realm writes them from 'turn-ended' and the turn's usage.
+ * - send() counts as accepted when it resolves or 'turn-started' arrives, whichever is first. A steer that
+ *   loses the race with the end of the turn either rejects or starts a new turn with 'turn-started'.
+ * - A 'reset' covers this session's own history; the realm keeps what earlier engines wrote.
  */
 export type EngineEvent =
   | { type: 'session'; sessionId: string; model?: string }

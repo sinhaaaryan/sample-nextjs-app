@@ -132,5 +132,7 @@ export type RealmEvent =
   | { type: 'snapshot'; snapshot: RealmSnapshot }
   | { type: 'transcript'; unitId: string; ops: TranscriptOp[] }
   | { type: 'loop-opened'; loop: Loop }
+  /** Models, commands, MCP servers or actions changed; query 'features' again. */
+  | { type: 'features-changed'; unitId: string }
   /** Something worth a passing message that is not a loop. */
   | { type: 'toast'; level: 'info' | 'error'; text: string; unitId?: string }
