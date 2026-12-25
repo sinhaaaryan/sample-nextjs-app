@@ -517,3 +517,18 @@ describe('everything else', () => {
   test('only offers names it knows to the speech model, selected first', () =>
     expect(vocabulary({ snapshot: realm(), selectedUnitId: 'euler' }).slice(0, 2)).toEqual(['Euler', 'Ada']))
 })
+
+describe('the README examples', () => {
+  table([
+    ['Ada, run the tests', 'ada: run the tests'],
+    ['Send a new agent to web to fix the login bug', 'spawn default in web: fix the login bug'],
+    ['Switch Ada to Codex and carry on', 'swap ada codex go'],
+    ['What needs me?', 'answer'],
+    ['End turn', 'end turn'],
+  ])
+  table([
+    ['Approve', 'respond ada/p1 {"optionId":"once"}'],
+    ['No, use the existing helper', 'respond ada/p1 {"optionId":"no","message":"use the existing helper"}'],
+    ['Later', 'snooze asked turn 8'],
+  ], { snapshot: asking(permission()), focused: 'asked' })
+})
