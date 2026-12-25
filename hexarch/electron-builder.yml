@@ -1,0 +1,74 @@
+appId: app.hexarch.mac
+productName: Hexarch
+copyright: Copyright © 2026 Hexarch contributors
+
+directories:
+  buildResources: resources
+  output: dist
+
+# Vite has bundled the renderer with everything it uses, so only what the main process loads from
+# node_modules at run time goes in. scripts/after-pack.mjs fails the build when something is missing here.
+files:
+  - out/**
+  - package.json
+  - '!node_modules/**'
+  - node_modules/@anthropic-ai/claude-agent-sdk/*.{mjs,json,md}
+  - node_modules/diff/{package.json,LICENSE}
+  - node_modules/diff/libesm/**/*.js
+  - node_modules/node-pty/{package.json,LICENSE}
+  - node_modules/node-pty/lib/**/*.js
+  - '!node_modules/node-pty/lib/**/*.test.js'
+  - node_modules/node-pty/prebuilds/darwin-${arch}/**
+  - node_modules/zod/**
+  - '!node_modules/zod/src/**'
+  - '!node_modules/zod/**/*.{ts,cts,mts,cjs}'
+  - '!**/*.map'
+
+# Chromium's own strings; the app is in English only.
+electronLanguages: [en]
+
+asar: true
+# The spawn-helper is executed and pty.node is loaded by path; neither works from inside an archive.
+asarUnpack:
+  - node_modules/node-pty/**
+
+# node-pty's prebuilt binaries use Node-API and fit any Electron version.
+npmRebuild: false
+nodeGypRebuild: false
+afterPack: scripts/after-pack.mjs
+
+# No update server. Without this electron-builder looks for one and fails the zip target.
+publish: null
+
+electronFuses:
+  # Needed: the login shell's environment is read by running this app's own binary as Node.
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  minimumSystemVersion: '13.0'
+  darkModeSupport: true
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.inherit.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Hexarch listens while you hold the push-to-talk key, to turn spoken orders into text. Speech is transcribed on this Mac.
+
+dmg:
+  title: ${productName} ${version}
+  contents:
+    - { x: 150, y: 190 }
+    - { x: 390, y: 190, type: link, path: /Applications }

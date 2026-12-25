@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c2b38"/><stop offset="1" stop-color="#090e14"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6dfa0"/><stop offset=".45" stop-color="#c9963f"/><stop offset="1" stop-color="#7d5520"/>
+    </linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d4353"/><stop offset="1" stop-color="#1a2935"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#f3c766" stop-opacity=".5"/><stop offset="1" stop-color="#f3c766" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="#ffffff" stroke-opacity=".09" stroke-width="6"/>
+  <path d="M512.0,174.0L804.7,343.0L804.7,681.0L512.0,850.0L219.3,681.0L219.3,343.0Z" fill="none" stroke="url(#brass)" stroke-width="38" stroke-linejoin="round"/>
+  <path d="M692.1,417.0L774.4,464.5L774.4,559.5L692.1,607.0L609.9,559.5L609.9,464.5Z" fill="url(#slate)" stroke="#48657a" stroke-opacity=".55" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M602.1,573.0L684.3,620.5L684.3,715.5L602.1,763.0L519.8,715.5L519.8,620.5Z" fill="url(#slate)" stroke="#48657a" stroke-opacity=".55" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M421.9,573.0L504.2,620.5L504.2,715.5L421.9,763.0L339.7,715.5L339.7,620.5Z" fill="url(#slate)" stroke="#48657a" stroke-opacity=".55" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M331.9,417.0L414.1,464.5L414.1,559.5L331.9,607.0L249.6,559.5L249.6,464.5Z" fill="url(#slate)" stroke="#48657a" stroke-opacity=".55" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M421.9,261.0L504.2,308.5L504.2,403.5L421.9,451.0L339.7,403.5L339.7,308.5Z" fill="url(#slate)" stroke="#48657a" stroke-opacity=".55" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M602.1,261.0L684.3,308.5L684.3,403.5L602.1,451.0L519.8,403.5L519.8,308.5Z" fill="url(#slate)" stroke="#48657a" stroke-opacity=".55" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="512" cy="512" r="230" fill="url(#glow)"/>
+  <path d="M512.0,413.0L597.7,462.5L597.7,561.5L512.0,611.0L426.3,561.5L426.3,462.5Z" fill="url(#brass)" stroke="#fbeec4" stroke-opacity=".7" stroke-width="5" stroke-linejoin="round"/>
+</svg>
