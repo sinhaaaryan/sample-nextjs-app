@@ -17,6 +17,8 @@ export interface KeyInput {
 export interface KeyContext {
   /** The focus is in something that takes text. */
   typing: boolean
+  /** That something is still empty, where a space would mean nothing. */
+  empty?: boolean
   /** The focus is on a button, link or other control that has its own use for Enter, Space and Tab. */
   onControl: boolean
   /** A panel or dialog is open and keeps the focus. */
@@ -27,7 +29,7 @@ export interface KeyContext {
 
 /**
  * Turns a key press into an action, or null to leave it to the browser. Plain keys never act while
- * typing; keys that a focused control or dialog needs for itself stay with it.
+ * typing, except that Space talks from a field with nothing in it; keys that a focused control or dialog needs for itself stay with it.
  */
 export function shortcutFor(e: KeyInput, ctx: KeyContext): Shortcut | null {
   if (e.isComposing) return null
@@ -35,7 +37,8 @@ export function shortcutFor(e: KeyInput, ctx: KeyContext): Shortcut | null {
   if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') return 'palette'
   if (e.key === 'Escape') return 'back'
   if (e.key === 'F6' && !ctx.modal) return 'next-region'
-  if (ctx.typing || mod || e.altKey) return null
+  if (mod || e.altKey) return null
+  if (ctx.typing) return e.key === ' ' && ctx.empty && !ctx.modal && !e.repeat ? 'talk' : null
 
   if (e.key === ' ') return ctx.onControl || e.repeat ? null : 'talk'
   if (e.repeat) return null
@@ -87,6 +90,8 @@ export function isTyping(el: ElementLike | null): boolean {
   if (el.isContentEditable || el.tagName === 'TEXTAREA') return true
   return el.tagName === 'INPUT' && TEXT_INPUTS.has(el.type ?? 'text')
 }
+
+export const isEmpty = (el: ElementLike & { value?: unknown }): boolean => el.value === ''
 
 export function isControl(el: ElementLike | null): boolean {
   if (!el) return false

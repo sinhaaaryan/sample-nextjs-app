@@ -5,6 +5,13 @@ const ctx = (over: Partial<KeyContext> = {}): KeyContext => ({ typing: false, on
 const element = (tagName: string, type?: string, role: string | null = null) => ({ tagName, type, getAttribute: () => role })
 
 describe('shortcuts', () => {
+  it('Space talks from an empty field, and types in any other', () => {
+    const field = (over: Partial<KeyContext>) => shortcutFor({ key: ' ' }, ctx({ typing: true, onControl: true, ...over }))
+    expect(field({ empty: true })).toBe('talk')
+    expect(field({ empty: false })).toBeNull()
+    expect(field({ empty: true, modal: true })).toBeNull()
+    expect(shortcutFor({ key: '1' }, ctx({ typing: true, empty: true, card: true }))).toBeNull()
+  })
   it('never fire while typing, apart from Esc, Cmd+K and F6', () => {
     const typing = ctx({ typing: true, onControl: true, card: true })
     for (const key of ['n', 'N', 'u', 'f', 'l', ',', '/', '?', '0', '1', 's', 'r', 'd', 'c', ' ', 'Tab', 'Enter']) expect(shortcutFor({ key }, typing), key).toBeNull()

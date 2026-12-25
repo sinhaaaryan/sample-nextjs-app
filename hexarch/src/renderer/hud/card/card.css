@@ -20,7 +20,7 @@
 .card-objective { font-size: var(--text-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .card-objective .dim::after { content: ':'; }
 .ask-title { font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
-.reason { color: var(--ivory-dim); overflow-wrap: anywhere; }
+.reason { color: var(--ivory-dim); overflow-wrap: anywhere; white-space: pre-line; }
 .cwd { overflow-wrap: anywhere; }
 /* Nothing to approve may be cut off or lie beyond an edge. */
 .loop-card .diff-path { overflow: visible; white-space: normal; overflow-wrap: anywhere; direction: ltr; }
@@ -86,3 +86,7 @@
 .clear-stats > div + div { border-left: 1px solid var(--brass-700); }
 .clear-stats dd { font-size: 22px; font-weight: 700; line-height: 1.15; }
 .clear-stats dt { font-size: var(--text-xs); color: var(--ivory-dim); }
+
+/* Letters and digits type while a field has the focus, so their hints step back. */
+.loop-card .kbd { transition: opacity 120ms; }
+.loop-card:has(textarea:focus, input:focus) .kbd { opacity: 0.35; }

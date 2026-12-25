@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { back, endTurn, isArmed, nextLoop, openConversation, openPalette, openPanel, pressTurnButton, services, togglePanel, useRealm } from '../store'
 import { cardKeys } from './card/keys'
-import { isControl, isTyping, shortcutFor, type Shortcut } from './lib/shortcuts'
+import { isControl, isEmpty, isTyping, shortcutFor, type Shortcut } from './lib/shortcuts'
 
 /** The one place that listens for keys. What each means is decided in lib/shortcuts. */
 export function useShortcuts(): void {
@@ -9,12 +9,15 @@ export function useShortcuts(): void {
     let talking = false
 
     const down = (e: KeyboardEvent) => {
+      // The key repeats while it is held, which must not type anything.
+      if (talking && e.key === ' ') return e.preventDefault()
       const target = e.target instanceof HTMLElement ? e.target : null
       // A terminal needs every key, Esc included. Shift+Esc gets out.
       if (target?.closest('.xterm') && !(e.key === 'Escape' && e.shiftKey)) return
       const { panel, dialog, focused } = useRealm.getState()
       const shortcut = shortcutFor(e, {
         typing: isTyping(target),
+        empty: !!target && isEmpty(target),
         onControl: isControl(target),
         modal: !!panel || !!dialog,
         card: !!focused,
